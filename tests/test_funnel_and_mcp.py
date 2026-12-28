@@ -58,7 +58,64 @@ class TestFunnelAndMcp(unittest.TestCase):
 
     def test_mcp_tool_schema_complete(self) -> None:
         names = {t["name"] for t in TOOLS_SCHEMA}
-        self.assertEqual(names, {"web_search", "web_fetch", "fetch_cached", "browser_render", "search_mcp_status"})
+        self.assertEqual(
+            names,
+            {
+                "web_search",
+                "web_fetch",
+                "fetch_cached",
+                "browser_render",
+                "batch_fetch",
+                "site_map",
+                "search_mcp_status",
+            },
+        )
+
+    def test_site_map_and_batch_fetch_dedup(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg = TrueSightConfig(data_dir=Path(td))
+            app = TrueSightApp(cfg)
+            caller = CallerIdentity(key_id="master", tenant_type="internal", role="admin")
+
+            sitemap_xml = (
+                "<urlset><url><loc>https://docs.example.com/a</loc></url>"
+                "<url><loc>https://other.com/ignore</loc></url></urlset>"
+            )
+            home_html = (
+                '<html><body><a href="/b">B</a><a href="https://docs.example.com/a?utm_source=x">A</a>'
+                '<a href="https://external.org/out">Out</a></body></html>'
+            )
+
+            def fake_get(url: str, proxy: str = ""):
+                if url.endswith("/sitemap.xml"):
+                    return 200, url, "application/xml", sitemap_xml, ""
+                return 200, url, "text/html", home_html, ""
+
+            with (
+                patch("truesight.firecrawl_ops.is_safe_public_url", return_value=(True, "ok")),
+                patch("truesight.fetch_funnel.is_safe_public_url", return_value=(True, "ok")),
+                patch.object(app.funnel, "_safe_http_get", side_effect=fake_get),
+            ):
+                sm = app.dispatch_tool("site_map", {"url": "https://docs.example.com", "limit": 10}, caller)
+                self.assertTrue(sm["ok"])
+                self.assertIn("https://docs.example.com/a", sm["urls"])
+                self.assertIn("https://docs.example.com/b", sm["urls"])
+                self.assertFalse(any("other.com" in u or "external.org" in u for u in sm["urls"]))
+
+                bf = app.dispatch_tool(
+                    "batch_fetch",
+                    {
+                        "urls": [
+                            "https://docs.example.com/a",
+                            "https://docs.example.com/a?utm_source=dup",
+                            "https://docs.example.com/b",
+                        ]
+                    },
+                    caller,
+                )
+                self.assertTrue(bf["ok"])
+                self.assertEqual(bf["total"], 2)
+                self.assertEqual(bf["succeeded"], 2)
 
     def test_microkernel_line_limit_under_500(self) -> None:
         pkg_dir = Path(__file__).resolve().parent.parent / "truesight"

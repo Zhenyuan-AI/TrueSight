@@ -8,6 +8,7 @@ from typing import Any
 
 from truesight import __version__
 from truesight.fetch_funnel import FetchFunnel
+from truesight.firecrawl_ops import run_batch_fetch, run_site_map
 from truesight.routing import ExitPoolRouter
 from truesight.search_engine import SearchEngine
 from truesight.security import CallerIdentity
@@ -142,6 +143,26 @@ def handle_console_post(
             tier=body.get("tier", "auto"),
             is_private=bool(body.get("private", False)),
             screenshot=bool(body.get("screenshot", False)),
+        )
+    if clean == "/api/map":
+        return 200, run_site_map(
+            funnel,
+            caller,
+            body.get("url", ""),
+            limit=body.get("limit", 50),
+            include_subdomains=bool(body.get("include_subdomains", False)),
+            route=body.get("route", "auto"),
+        )
+    if clean == "/api/batch_fetch":
+        return 200, run_batch_fetch(
+            funnel,
+            caller,
+            body.get("urls") or [],
+            max_chars=body.get("max_chars", 8000),
+            route=body.get("route", "auto"),
+            tier=body.get("tier", "auto"),
+            concurrency=body.get("concurrency", 4),
+            is_private=bool(body.get("private", False)),
         )
     if clean == "/api/cache/clear":
         if caller.role != "admin":
