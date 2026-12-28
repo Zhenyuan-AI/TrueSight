@@ -1,0 +1,71 @@
+use_default_settings: true
+
+general:
+  instance_name: "TrueSight Search"
+  contact_url: "mailto:ops@example.com"
+  enable_metrics: false
+
+server:
+  secret_key: "REPLACE_WITH_64_HEX_RANDOM_SECRET"
+  limiter: false
+  image_proxy: false
+  method: "GET"
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "auto"
+  formats:
+    - html
+    - json
+
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 8.0
+  pool_connections: 64
+  pool_maxsize: 20
+
+valkey:
+  url: valkey://valkey:6379/0
+
+engines:
+  - name: google
+    disabled: false
+    weight: 1.5
+  - name: bing
+    disabled: false
+    weight: 1.4
+  - name: startpage
+    disabled: false
+    weight: 1.0
+  - name: wikipedia
+    disabled: false
+    weight: 1.1
+  - name: github
+    disabled: false
+    weight: 1.3
+  - name: stackoverflow
+    disabled: false
+    weight: 1.2
+  - name: hackernews
+    disabled: false
+    weight: 1.1
+  - name: arxiv
+    disabled: false
+    weight: 1.1
+  - name: google news
+    disabled: false
+    weight: 1.3
+  - name: bing news
+    disabled: false
+    weight: 1.2
+  - name: duckduckgo
+    disabled: true
+  - name: brave
+    disabled: true
+  - name: qwant
+    disabled: true
+  - name: ahmia
+    disabled: true
+  - name: torch
+    disabled: true

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+data/
+.env
+.mcp_token
+config/searxng/settings.yml
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,211 @@
+"""SQLite WAL shared cache (with URL normalization + content SHA256) and usage metering ledger."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import sqlite3
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+TRACKING_PARAMS = frozenset(
+    {
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+        "spm", "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source",
+    }
+)
+
+
+def normalize_url(raw_url: str) -> str:
+    """Canonicalize URL by stripping fragments and tracking query parameters for high cache hit rates."""
+    u = urllib.parse.urlsplit(str(raw_url or "").strip())
+    scheme = u.scheme.lower()
+    netloc = u.netloc.lower()
+    if (scheme == "http" and netloc.endswith(":80")) or (scheme == "https" and netloc.endswith(":443")):
+        netloc = netloc.rsplit(":", 1)[0]
+    q_pairs = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=False)
+        if k.lower() not in TRACKING_PARAMS
+    ]
+    q_pairs.sort()
+    query = urllib.parse.urlencode(q_pairs)
+    path = u.path or "/"
+    if path != "/" and path.endswith("/"):
+        path = path.rstrip("/")
+    return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
+
+
+def content_sha256(text: str) -> str:
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
+
+
+class TrueSightStorage:
+    """Shared read-only deduplication cache + commercial usage metering store."""
+
+    def __init__(self, db_path: Path, cache_ttl_sec: int = 3600) -> None:
+        self.db_path = db_path
+        self.cache_ttl_sec = cache_ttl_sec
+        self._init_db()
+
+    @contextlib.contextmanager
+    def _connect(self):
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS shared_cache ("
+                "url_hash TEXT PRIMARY KEY, norm_url TEXT, final_url TEXT, title TEXT, "
+                "content TEXT, content_sha256 TEXT, layer_used TEXT, exit_pool TEXT, "
+                "extractor TEXT, fetched_at REAL)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS usage_meter ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, key_id TEXT, tenant_type TEXT, "
+                "tool TEXT, layer TEXT, exit_pool TEXT, cache_hit INTEGER, ok INTEGER, "
+                "latency_ms REAL, chars INTEGER)"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_meter(ts)")
+            conn.commit()
+
+    def get_cached(self, raw_url: str, max_age_sec: int | None = None) -> dict[str, Any] | None:
+        norm = normalize_url(raw_url)
+        uhash = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        ttl = self.cache_ttl_sec if max_age_sec is None else max(0, int(max_age_sec))
+        now = time.time()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT norm_url, final_url, title, content, content_sha256, layer_used, "
+                "exit_pool, extractor, fetched_at FROM shared_cache WHERE url_hash=?",
+                (uhash,),
+            ).fetchone()
+        if not row:
+            return None
+        if ttl > 0 and (now - float(row[8])) > ttl:
+            return None
+        return {
+            "norm_url": row[0],
+            "final_url": row[1],
+            "title": row[2],
+            "content": row[3],
+            "content_sha256": row[4],
+            "layer_used": row[5],
+            "exit_pool": row[6],
+            "extractor": row[7],
+            "fetched_at": float(row[8]),
+        }
+
+    def put_cached(
+        self,
+        raw_url: str,
+        final_url: str,
+        title: str,
+        content: str,
+        layer_used: str,
+        exit_pool: str,
+        extractor: str,
+        is_private: bool = False,
+    ) -> str:
+        """Persist public fetch result into shared cache. Private/authenticated pages are never cached."""
+        digest = content_sha256(content)
+        if is_private or not content.strip():
+            return digest
+        norm = normalize_url(raw_url)
+        uhash = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        with self._connect() as conn:
+            conn.execute(
+                "REPLACE INTO shared_cache "
+                "(url_hash, norm_url, final_url, title, content, content_sha256, "
+                "layer_used, exit_pool, extractor, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (uhash, norm, final_url, title, content, digest, layer_used, exit_pool, extractor, time.time()),
+            )
+            conn.commit()
+        return digest
+
+    def list_recent_cache(self, limit: int = 25) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT norm_url, title, LENGTH(content), layer_used, exit_pool, fetched_at "
+                "FROM shared_cache ORDER BY fetched_at DESC LIMIT ?",
+                (max(1, min(int(limit), 100)),),
+            ).fetchall()
+        return [
+            {
+                "url": r[0],
+                "title": r[1],
+                "chars": int(r[2] or 0),
+                "layer_used": r[3],
+                "exit_pool": r[4],
+                "fetched_at": float(r[5]),
+            }
+            for r in rows
+        ]
+
+    def clear_cache(self) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM shared_cache")
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+    def cache_count(self) -> int:
+        with self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM shared_cache").fetchone()[0])
+
+    def record_usage(
+        self,
+        *,
+        key_id: str,
+        tenant_type: str,
+        tool: str,
+        layer: str = "",
+        exit_pool: str = "",
+        cache_hit: bool = False,
+        ok: bool = True,
+        latency_ms: float = 0.0,
+        chars: int = 0,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO usage_meter "
+                "(ts, key_id, tenant_type, tool, layer, exit_pool, cache_hit, ok, latency_ms, chars) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    time.time(), key_id, tenant_type, tool, layer, exit_pool,
+                    1 if cache_hit else 0, 1 if ok else 0, float(latency_ms), int(chars),
+                ),
+            )
+            conn.commit()
+
+    def usage_summary(self, window_sec: int = 86400) -> dict[str, Any]:
+        cutoff = time.time() - window_sec
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*), SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
+                "SUM(cache_hit), AVG(CASE WHEN tool='web_search' THEN latency_ms END) "
+                "FROM usage_meter WHERE ts >= ?",
+                (cutoff,),
+            ).fetchone()
+            by_layer = conn.execute(
+                "SELECT layer, COUNT(*) FROM usage_meter WHERE ts >= ? AND layer != '' GROUP BY layer",
+                (cutoff,),
+            ).fetchall()
+        return {
+            "window_hours": round(window_sec / 3600, 1),
+            "total_calls": int(row[0] or 0),
+            "search_calls": int(row[1] or 0),
+            "fetch_calls": int(row[2] or 0),
+            "cache_hits": int(row[3] or 0),
+            "avg_search_ms": round(float(row[4] or 0.0), 1),
+            "by_layer": {str(k): int(v) for k, v in by_layer},
+        }

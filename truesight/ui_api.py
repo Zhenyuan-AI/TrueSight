@@ -1,0 +1,150 @@
+"""Web Console REST API helpers for TrueSight."""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from truesight import __version__
+from truesight.fetch_funnel import FetchFunnel
+from truesight.routing import ExitPoolRouter
+from truesight.search_engine import SearchEngine
+from truesight.security import CallerIdentity
+from truesight.storage import TrueSightStorage
+
+
+def get_tailscale_status() -> tuple[str, str | None, list[dict[str, Any]]]:
+    state = "not_installed"
+    exit_node_id: str | None = None
+    peers: list[dict[str, Any]] = []
+    try:
+        r = subprocess.run(
+            ["tailscale", "status", "--json"], capture_output=True, text=True, timeout=4
+        )
+        if r.returncode != 0:
+            return "unavailable", None, peers
+        st = json.loads(r.stdout)
+        state = str(st.get("BackendState") or "unknown")
+        en = st.get("ExitNodeStatus") or {}
+        if isinstance(en, dict) and en.get("ID"):
+            exit_node_id = str(en["ID"])
+        self_node = st.get("Self") or {}
+        if self_node:
+            ips = self_node.get("TailscaleIPs") or []
+            peers.append(
+                {
+                    "name": str(self_node.get("HostName") or "self"),
+                    "ip": str(ips[0]) if ips else "",
+                    "os": str(self_node.get("OS") or ""),
+                    "online": bool(self_node.get("Online", True)),
+                    "exit_node": bool(self_node.get("ExitNode", False)),
+                    "exit_node_option": bool(self_node.get("ExitNodeOption", False)),
+                    "is_self": True,
+                }
+            )
+        for p in (st.get("Peer") or {}).values():
+            ips = p.get("TailscaleIPs") or []
+            peers.append(
+                {
+                    "name": str(p.get("HostName") or ""),
+                    "ip": str(ips[0]) if ips else "",
+                    "os": str(p.get("OS") or ""),
+                    "online": bool(p.get("Online", False)),
+                    "exit_node": bool(p.get("ExitNode", False)),
+                    "exit_node_option": bool(p.get("ExitNodeOption", False)),
+                    "is_self": False,
+                }
+            )
+    except Exception:
+        pass
+    return state, exit_node_id, peers
+
+
+def build_status_payload(
+    search: SearchEngine,
+    funnel: FetchFunnel,
+    router: ExitPoolRouter,
+    storage: TrueSightStorage,
+    include_details: bool = False,
+) -> dict[str, Any]:
+    ts_state, ts_exit, peers = get_tailscale_status()
+    pools = router.pool_health()
+    payload: dict[str, Any] = {
+        "ok": True,
+        "service": "truesight-mcp",
+        "version": __version__,
+        "searxng_ok": search.check_health(),
+        "tiers": funnel.tier_capabilities(),
+        "exit_pools": pools,
+        "cached_urls": storage.cache_count(),
+        "tailscale_state": ts_state,
+        "tailscale_exit_node": ts_exit,
+        "exit_node_proxy_ready": bool(pools["internal_mobile"]["ready"]),
+        "stats": storage.usage_summary(86400),
+    }
+    if include_details:
+        payload["peers"] = peers
+        payload["recent_cache"] = storage.list_recent_cache(25)
+    return payload
+
+
+def handle_console_get(
+    path: str,
+    web_dir: Path,
+    caller: CallerIdentity | None,
+    search: SearchEngine,
+    funnel: FetchFunnel,
+    router: ExitPoolRouter,
+    storage: TrueSightStorage,
+) -> tuple[int, str, bytes] | None:
+    clean = path.split("?", 1)[0].rstrip("/") or "/"
+    if clean == "/":
+        index = web_dir / "index.html"
+        if not index.is_file():
+            return 404, "text/plain; charset=utf-8", b"index.html not found"
+        return 200, "text/html; charset=utf-8", index.read_bytes()
+    if clean == "/api/status":
+        if caller is None:
+            return 401, "application/json; charset=utf-8", b'{"ok":false,"error":"unauthorized"}'
+        st = build_status_payload(search, funnel, router, storage, include_details=True)
+        st["caller"] = {"key_id": caller.key_id, "tenant_type": caller.tenant_type, "role": caller.role}
+        return 200, "application/json; charset=utf-8", json.dumps(st, ensure_ascii=False).encode("utf-8")
+    return None
+
+
+def handle_console_post(
+    path: str,
+    body: dict[str, Any],
+    caller: CallerIdentity,
+    search: SearchEngine,
+    funnel: FetchFunnel,
+    storage: TrueSightStorage,
+) -> tuple[int, dict[str, Any]] | None:
+    clean = path.split("?", 1)[0].rstrip("/")
+    if clean == "/api/search":
+        return 200, search.search(
+            caller,
+            body.get("query", ""),
+            body.get("categories", "general"),
+            body.get("limit", 8),
+            body.get("language", "auto"),
+            body.get("time_range", ""),
+            body.get("engines", ""),
+        )
+    if clean == "/api/fetch":
+        return 200, funnel.fetch(
+            caller,
+            body.get("url", ""),
+            max_chars=body.get("max_chars", 16000),
+            bypass_cache=bool(body.get("bypass_cache", False)),
+            route=body.get("route", "auto"),
+            tier=body.get("tier", "auto"),
+            is_private=bool(body.get("private", False)),
+            screenshot=bool(body.get("screenshot", False)),
+        )
+    if clean == "/api/cache/clear":
+        if caller.role != "admin":
+            return 403, {"ok": False, "error": "admin role required"}
+        return 200, {"ok": True, "removed": storage.clear_cache()}
+    return None

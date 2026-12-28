@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "truesight-mcp"
+version = "1.0.0"
+description = "Commercial-grade isolated Search, 3-Tier Fetch Funnel & Render MCP Server"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27.0",
+  "beautifulsoup4>=4.12.0",
+  "markdownify>=0.13.0",
+  "trafilatura>=1.12.0",
+  "curl_cffi>=0.7.0",
+]
+
+[project.optional-dependencies]
+tier3 = ["patchright>=1.50.0"]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+truesight-mcp = "truesight.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["truesight*"]
+
+[tool.setuptools.package-data]
+truesight = ["web/*.html"]

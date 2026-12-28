@@ -1,0 +1,52 @@
+services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: truesight-valkey
+    restart: unless-stopped
+    command: valkey-server --save 60 1 --loglevel warning
+    mem_limit: 192m
+    networks:
+      - truesight_net
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: truesight-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./config/searxng:/etc/searxng:rw
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+    mem_limit: 512m
+    depends_on:
+      - valkey
+    networks:
+      - truesight_net
+
+  truesight-gateway:
+    build: .
+    container_name: truesight-gateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8890:8890"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TRUESIGHT_HOST=0.0.0.0
+      - TRUESIGHT_PORT=8890
+      - SEARXNG_URL=http://searxng:8080/search
+      - TRUESIGHT_MASTER_TOKEN=${TRUESIGHT_MASTER_TOKEN:-change-me-before-start}
+      - TRUESIGHT_INTERNAL_MOBILE_PROXY=${TRUESIGHT_INTERNAL_MOBILE_PROXY:-}
+      - TRUESIGHT_COMMERCIAL_RES_PROXY=${TRUESIGHT_COMMERCIAL_RES_PROXY:-}
+      - TRUESIGHT_TIER2_CDP_URL=${TRUESIGHT_TIER2_CDP_URL:-}
+      - TRUESIGHT_TIER3_ENABLED=${TRUESIGHT_TIER3_ENABLED:-false}
+    mem_limit: 512m
+    depends_on:
+      - searxng
+    networks:
+      - truesight_net
+
+networks:
+  truesight_net:
+    driver: bridge

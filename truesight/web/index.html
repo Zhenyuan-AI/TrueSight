@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TrueSight · 真瞳控制台</title>
+<style>
+  :root {
+    --bg: #090b10; --panel: #111520; --panel-2: #171c2b; --border: #232a3d;
+    --text: #e8edf7; --muted: #8b96b0; --accent: #3b82f6; --accent-h: #2563eb;
+    --ok: #10b981; --warn: #f59e0b; --err: #ef4444; --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.55; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 20px 16px 48px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(135deg, #2563eb, #06b6d4);
+    display: grid; place-items: center; font-weight: 800; font-size: 16px; color: #fff;
+  }
+  .brand h1 { margin: 0; font-size: 18px; }
+  .brand small { color: var(--muted); font-size: 12px; display: block; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border-radius: 999px; background: var(--panel); border: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(16,185,129,0.7); }
+  .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); }
+  button {
+    cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; transition: all .15s;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { background: var(--accent-h); }
+  button.danger:hover { border-color: var(--err); color: #fca5a5; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+  .tab {
+    padding: 9px 16px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border);
+    color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .tab.active { background: rgba(59,130,246,0.16); border-color: var(--accent); color: #fff; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px; margin-bottom: 14px;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input[type="text"], input[type="password"], select {
+    background: #0c0f17; border: 1px solid var(--border); color: var(--text);
+    padding: 10px 12px; border-radius: 8px; font-size: 14px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .grow { flex: 1; min-width: 220px; }
+  .meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px;
+    background: var(--panel-2); border: 1px solid var(--border); color: #cbd5e1;
+  }
+  .badge.exit { background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
+  .badge.direct { background: rgba(59,130,246,0.15); border-color: rgba(59,130,246,0.4); color: #93c5fd; }
+  .res-item {
+    padding: 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border);
+    margin-bottom: 10px;
+  }
+  .res-title { font-size: 15px; font-weight: 600; color: #93c5fd; text-decoration: none; }
+  .res-url { font-size: 12px; color: #6ee7b7; word-break: break-all; margin: 3px 0 6px; }
+  .res-snip { font-size: 13px; color: #cbd5e1; margin: 0; }
+  pre.md-box {
+    background: #0b0e16; border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
+    max-height: 62vh; overflow-y: auto; color: #dbe5f5;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .stat { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  .hidden { display: none !important; }
+  .auth-overlay {
+    position: fixed; inset: 0; background: rgba(7, 9, 14, 0.92); backdrop-filter: blur(8px);
+    display: grid; place-items: center; z-index: 99; padding: 16px;
+  }
+  .auth-box {
+    width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 16px; padding: 24px;
+  }
+  .err-msg { color: #fca5a5; font-size: 13px; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  img.shot { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 12px; }
+</style>
+</head>
+<body>
+
+<div id="authModal" class="auth-overlay hidden">
+  <div class="auth-box">
+    <div class="brand" style="margin-bottom:14px;">
+      <div class="logo">瞳</div>
+      <div><h1>TrueSight · 真瞳</h1><small>请输入访问令牌解锁控制台</small></div>
+    </div>
+    <input id="tokenInput" type="password" placeholder="粘贴 Bearer Token..." style="width:100%;margin-bottom:12px;" />
+    <button id="loginBtn" class="primary" style="width:100%;">解锁进入</button>
+    <div id="authErr" class="err-msg"></div>
+  </div>
+</div>
+
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">瞳</div>
+      <div>
+        <h1>TrueSight · 真瞳 <span id="verTag" class="badge">v1.0.0</span></h1>
+        <small>三层采集漏斗 · 合规出口池隔离 · 共享缓存与计量底座</small>
+      </div>
+    </div>
+    <div class="pills">
+      <div class="pill"><span id="dotSearx" class="dot"></span>SearXNG</div>
+      <div class="pill"><span id="dotExit" class="dot"></span>出口池</div>
+      <div class="pill"><span id="dotL2" class="dot"></span>L2渲染</div>
+      <button onclick="loadStatus()">刷新</button>
+      <button onclick="logout()">锁定</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="search" onclick="switchTab('search')">全网搜索</div>
+    <div class="tab" data-tab="fetch" onclick="switchTab('fetch')">三层抓取 / 渲染</div>
+    <div class="tab" data-tab="nodes" onclick="switchTab('nodes')">节点 · 计量 · 缓存</div>
+  </div>
+
+  <section id="tab-search">
+    <div class="card">
+      <div class="row">
+        <input id="qInput" class="grow" type="text" placeholder="输入关键词搜索（按 / 聚焦，Enter 搜索）..." />
+        <button id="searchBtn" class="primary" onclick="doSearch()">搜索</button>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <select id="catSel">
+          <option value="general">综合 (general)</option>
+          <option value="it">技术 (it)</option>
+          <option value="news">资讯 (news)</option>
+          <option value="science">学术 (science)</option>
+        </select>
+        <select id="timeSel">
+          <option value="">不限时间</option>
+          <option value="day">24小时内</option>
+          <option value="week">一周内</option>
+          <option value="month">一月内</option>
+          <option value="year">一年内</option>
+        </select>
+        <select id="langSel">
+          <option value="auto">自动语言</option>
+          <option value="zh-CN">中文</option>
+          <option value="en">英文</option>
+        </select>
+        <select id="limitSel">
+          <option value="8">8 条</option>
+          <option value="12" selected>12 条</option>
+          <option value="20">20 条</option>
+        </select>
+      </div>
+      <div id="searchMeta" class="meta"></div>
+    </div>
+    <div id="searchResults"></div>
+  </section>
+
+  <section id="tab-fetch" class="hidden">
+    <div class="card">
+      <div class="row">
+        <input id="urlInput" class="grow" type="text" placeholder="输入公开网页 URL..." />
+        <button id="fetchBtn" class="primary" onclick="doFetch()">执行抓取</button>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <select id="tierSel">
+          <option value="auto" selected>智能漏斗 (auto: L1→L2→L3)</option>
+          <option value="l1">L1 极速静态 (curl_cffi)</option>
+          <option value="l2">L2 轻量 JS 渲染 (Obscura)</option>
+          <option value="l3">L3 强盾单实例 (Patchright)</option>
+        </select>
+        <select id="routeSel">
+          <option value="auto" selected>智能出口池 (auto)</option>
+          <option value="internal_mobile">队内手机出口 (internal_mobile)</option>
+          <option value="datacenter">云主机直连 (datacenter)</option>
+          <option value="commercial_res">商业住宅池 (commercial_res)</option>
+        </select>
+        <label style="font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;">
+          <input id="bypassChk" type="checkbox" /> 忽略缓存
+        </label>
+        <label style="font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;">
+          <input id="shotChk" type="checkbox" /> 截图(L2/L3)
+        </label>
+        <button id="copyBtn" class="hidden" onclick="copyFetched()">复制 Markdown</button>
+      </div>
+      <div id="fetchMeta" class="meta"></div>
+    </div>
+    <div id="fetchBox" class="card hidden">
+      <div id="fetchTitle" style="font-size:16px;font-weight:700;margin-bottom:10px;"></div>
+      <img id="fetchShot" class="shot hidden" alt="rendered screenshot" />
+      <pre id="fetchContent" class="md-box"></pre>
+    </div>
+  </section>
+
+  <section id="tab-nodes" class="hidden">
+    <div class="stat-grid">
+      <div class="stat"><div class="k">24h 搜索</div><div id="stSearch" class="v">-</div></div>
+      <div class="stat"><div class="k">平均搜索耗时</div><div id="stAvgMs" class="v">-</div></div>
+      <div class="stat"><div class="k">24h 抓取</div><div id="stFetch" class="v">-</div></div>
+      <div class="stat"><div class="k">缓存命中 / 总缓存</div><div id="stCache" class="v">-</div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <strong>Tailscale 组网与出口池</strong>
+          <span id="tsStateBadge" class="badge">-</span>
+        </div>
+        <table>
+          <thead><tr><th>节点</th><th>Tailnet IP</th><th>系统</th><th>角色</th></tr></thead>
+          <tbody id="peersBody"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+          <strong>共享缓存（最近 25 条）</strong>
+          <button class="danger" onclick="clearCache()">清空缓存</button>
+        </div>
+        <table>
+          <thead><tr><th>标题 / URL</th><th>层级</th><th>操作</th></tr></thead>
+          <tbody id="cacheBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const LS_KEY = "truesight_mcp_token";
+let lastFetchedMd = "";
+const getToken = () => localStorage.getItem(LS_KEY) || "";
+const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "Authorization": "Bearer " + getToken() }, opts.headers || {});
+  if (opts.body) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, Object.assign({}, opts, { headers }));
+  if (r.status === 401) { showAuth("令牌无效或已过期，请重新输入"); throw new Error("unauthorized"); }
+  return r.json();
+}
+function showAuth(msg = "") {
+  document.getElementById("authErr").textContent = msg;
+  document.getElementById("authModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("tokenInput").focus(), 50);
+}
+function logout() { localStorage.removeItem(LS_KEY); showAuth(""); }
+document.getElementById("loginBtn").onclick = async () => {
+  const v = document.getElementById("tokenInput").value.trim();
+  if (!v) return;
+  localStorage.setItem(LS_KEY, v);
+  try { await loadStatus(); document.getElementById("authModal").classList.add("hidden"); document.getElementById("tokenInput").value = ""; } catch (e) {}
+};
+document.getElementById("tokenInput").addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("loginBtn").click(); });
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach(el => el.classList.toggle("active", el.dataset.tab === name));
+  ["search", "fetch", "nodes"].forEach(t => document.getElementById("tab-" + t).classList.toggle("hidden", t !== name));
+  if (name === "nodes") loadStatus();
+}
+
+async function loadStatus() {
+  const d = await api("/api/status");
+  document.getElementById("verTag").textContent = "v" + (d.version || "1.0.0");
+  document.getElementById("dotSearx").className = "dot " + (d.searxng_ok ? "ok" : "err");
+  document.getElementById("dotExit").className = "dot " + (d.exit_node_proxy_ready ? "ok" : "warn");
+  const l2Ok = d.tiers && d.tiers.L2_light_browser && d.tiers.L2_light_browser.configured;
+  document.getElementById("dotL2").className = "dot " + (l2Ok ? "ok" : "warn");
+
+  const st = d.stats || {};
+  document.getElementById("stSearch").textContent = st.search_calls ?? 0;
+  document.getElementById("stAvgMs").textContent = (st.avg_search_ms ?? 0) + " ms";
+  document.getElementById("stFetch").textContent = st.fetch_calls ?? 0;
+  document.getElementById("stCache").textContent = `${st.cache_hits ?? 0} / ${d.cached_urls ?? 0}`;
+  document.getElementById("tsStateBadge").textContent = d.tailscale_state || "unknown";
+
+  document.getElementById("peersBody").innerHTML = (d.peers || []).map(p => `
+    <tr>
+      <td><span class="dot ${p.online ? "ok" : "err"}" style="margin-right:6px;"></span>${esc(p.name)}${p.is_self ? " (本机)" : ""}</td>
+      <td><code>${esc(p.ip)}</code></td><td>${esc(p.os)}</td>
+      <td>${p.exit_node ? '<span class="badge exit">当前出口</span>' : (p.exit_node_option ? '<span class="badge">可用出口</span>' : '-')}</td>
+    </tr>`).join("") || '<tr><td colspan="4" style="color:var(--muted)">暂无节点</td></tr>';
+
+  document.getElementById("cacheBody").innerHTML = (d.recent_cache || []).map(c => `
+    <tr>
+      <td><div style="max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.url)}">${esc(c.title || c.url)}</div></td>
+      <td><span class="badge">${esc(c.layer_used || "L1")}</span></td>
+      <td><button style="padding:4px 8px;font-size:12px;" onclick="jumpFetch('${esc(c.url).replace(/'/g, "\\'")}')">查看</button></td>
+    </tr>`).join("") || '<tr><td colspan="3" style="color:var(--muted)">缓存为空</td></tr>';
+}
+
+async function doSearch() {
+  const q = document.getElementById("qInput").value.trim();
+  if (!q) return;
+  const btn = document.getElementById("searchBtn");
+  btn.disabled = true; btn.textContent = "搜索中...";
+  try {
+    const d = await api("/api/search", {
+      method: "POST",
+      body: JSON.stringify({
+        query: q, categories: document.getElementById("catSel").value,
+        time_range: document.getElementById("timeSel").value,
+        language: document.getElementById("langSel").value,
+        limit: Number(document.getElementById("limitSel").value || 12),
+      }),
+    });
+    if (!d.ok) { document.getElementById("searchMeta").innerHTML = `<span style="color:#fca5a5">${esc(d.error)}</span>`; return; }
+    const engs = (d.engines_used || []).map(e => `<span class="badge">${esc(e)}</span>`).join(" ");
+    document.getElementById("searchMeta").innerHTML = `命中 <b>${d.count}</b> 条 · 耗时 <b>${d.latency_ms} ms</b> ${engs}`;
+    document.getElementById("searchResults").innerHTML = (d.results || []).map(r => `
+      <div class="res-item">
+        <div class="row" style="justify-content:space-between;align-items:flex-start;">
+          <a class="res-title" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title || r.url)}</a>
+          <div class="row" style="gap:6px;"><span class="badge">${esc(r.engine)}</span>
+            <button style="padding:4px 10px;font-size:12px;" onclick="jumpFetch('${esc(r.url).replace(/'/g, "\\'")}')">抓取正文</button></div>
+        </div>
+        <div class="res-url">${esc(r.url)}</div><p class="res-snip">${esc(r.snippet)}</p>
+      </div>`).join("") || '<div class="card" style="color:var(--muted)">未找到结果</div>';
+  } finally { btn.disabled = false; btn.textContent = "搜索"; }
+}
+
+function jumpFetch(url) { switchTab("fetch"); document.getElementById("urlInput").value = url; doFetch(); }
+
+async function doFetch() {
+  const url = document.getElementById("urlInput").value.trim();
+  if (!url) return;
+  const btn = document.getElementById("fetchBtn");
+  btn.disabled = true; btn.textContent = "处理中...";
+  document.getElementById("fetchBox").classList.add("hidden");
+  document.getElementById("fetchShot").classList.add("hidden");
+  document.getElementById("copyBtn").classList.add("hidden");
+  try {
+    const d = await api("/api/fetch", {
+      method: "POST",
+      body: JSON.stringify({
+        url, route: document.getElementById("routeSel").value,
+        tier: document.getElementById("tierSel").value,
+        bypass_cache: document.getElementById("bypassChk").checked,
+        screenshot: document.getElementById("shotChk").checked,
+        max_chars: 24000,
+      }),
+    });
+    if (!d.ok) { document.getElementById("fetchMeta").innerHTML = `<span style="color:#fca5a5">失败：${esc(d.error)}</span>`; return; }
+    const isMob = String(d.route_used || "").includes("mobile") || String(d.route_used || "").includes("exit");
+    document.getElementById("fetchMeta").innerHTML =
+      `<span class="badge ${isMob ? "exit" : "direct"}">${esc(d.route_used)}</span> ` +
+      `<span class="badge">${esc(d.layer_used || "L1")}</span> ` +
+      `<span class="badge">${esc(d.extractor || "")}</span> ` +
+      `<span>HTTP ${d.status || 200}</span> <span><b>${d.latency_ms} ms</b></span>` +
+      (d.cached ? ' <span class="badge">缓存命中</span>' : "");
+    document.getElementById("fetchTitle").textContent = d.title || d.final_url || d.url;
+    if (d.screenshot_b64) {
+      const img = document.getElementById("fetchShot");
+      img.src = "data:image/png;base64," + d.screenshot_b64;
+      img.classList.remove("hidden");
+    }
+    lastFetchedMd = d.content || "";
+    document.getElementById("fetchContent").textContent = lastFetchedMd;
+    document.getElementById("fetchBox").classList.remove("hidden");
+    document.getElementById("copyBtn").classList.remove("hidden");
+  } finally { btn.disabled = false; btn.textContent = "执行抓取"; }
+}
+
+function copyFetched() {
+  navigator.clipboard.writeText(lastFetchedMd).then(() => {
+    const b = document.getElementById("copyBtn"); b.textContent = "已复制";
+    setTimeout(() => b.textContent = "复制 Markdown", 1500);
+  });
+}
+async function clearCache() { const d = await api("/api/cache/clear", { method: "POST", body: "{}" }); if (d.ok) loadStatus(); }
+
+document.getElementById("qInput").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+document.getElementById("urlInput").addEventListener("keydown", e => { if (e.key === "Enter") doFetch(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); switchTab("search"); document.getElementById("qInput").focus(); }
+});
+if (!getToken()) { showAuth(); } else { loadStatus().catch(() => {}); }
+</script>
+</body>
+</html>
