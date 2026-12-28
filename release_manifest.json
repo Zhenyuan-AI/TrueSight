@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "project_id": "truesight",
+  "name": "TrueSight",
+  "repo": "Zhenyuan-AI/TrueSight",
+  "version": "1.0.0",
+  "tag": "v1.0.0",
+  "license": "Apache-2.0",
+  "artifact": {
+    "filename": "truesight-v1.0.0.tar.gz",
+    "build_command": "python scripts/build_release.py"
+  },
+  "entrypoints": {
+    "install": "bash deploy/install.sh",
+    "upgrade": "bash deploy/update.sh <archive.tar.gz>",
+    "self_test": "python -m unittest discover -s tests -v",
+    "health_check": "GET /health"
+  },
+  "test_dimensions": [
+    {
+      "id": "install_upgrade",
+      "title": "冷启动安装与 update.sh 升级",
+      "description": "验证发行包冷启动安装、配置生成、以及通过 deploy/update.sh 覆盖升级时保留本地 .env 与 data/ 目录并跑通自检。"
+    },
+    {
+      "id": "search_funnel",
+      "title": "web_search 与 L1→L2→L3 抓取漏斗",
+      "description": "验证 SearXNG 元搜索去重/分类回退，以及 web_fetch / browser_render 的 L1 静态、L2 轻量 JS 渲染、L3 强盾单实例自动升级漏斗。"
+    },
+    {
+      "id": "security_isolation",
+      "title": "SSRF 逐跳拦截与多租户合规隔离",
+      "description": "验证内网/环回/CGNAT/云元数据 SSRF 逐跳拦截、Bearer 多租户鉴权，以及商业租户物理禁止路由至 internal_mobile 手机出口池。"
+    },
+    {
+      "id": "cache_perf",
+      "title": "URL 规范化缓存、隐私页隔离与计量性能",
+      "description": "验证 URL 去 tracking 参数规范化、fetch_cached 零外网共享缓存命中、private=true 隐私页禁入共享缓存，以及 24h 用量计量账本。"
+    }
+  ]
+}
