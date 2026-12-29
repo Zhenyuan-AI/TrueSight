@@ -18,6 +18,8 @@ class TestReleasePackaging(unittest.TestCase):
         self.assertEqual(m["project_id"], "truesight")
         self.assertEqual(m["display_name"], "TrueSight · 真瞳之眼")
         self.assertEqual(m["repo"], "Zhenyuan-AI/TrueSight")
+        self.assertTrue(m["public_repo"])
+        self.assertEqual(m["public_git_url"], "https://github.com/Zhenyuan-AI/TrueSight.git")
         self.assertEqual(m["version"], __version__)
         self.assertTrue(bool(m.get("entry_health_cmd")))
         dims = [d["id"] for d in m["test_dimensions"]]
