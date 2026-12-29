@@ -6,18 +6,18 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.0.2",
-  "tag": "v1.0.2",
+  "version": "1.1.0",
+  "tag": "v1.1.0",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Fix 3 cache_perf & compliance bugs: (1) prevent URL over-normalization collisions by preserving source/ref business params, blank query values, and trailing slashes; (2) isolate shared_cache by compliance scope so commercial tenants can never hit internal_mobile entries; (3) add per-key_id 24h usage metering aggregation (usage_by_key / stats.by_key).",
+  "changelog": "v1.1.0 Firecrawl-aligned release: (1) add batch_fetch (up to 20 concurrent deduplicated URLs) and site_map (sitemap.xml + same-domain link discovery); (2) clean/filter malformed hostless Google redirect URLs in web_search; (3) refresh Web Console to vermilion-and-gold brand palette with smart keyword-to-search UX fallback.",
   "fixed_issues": [
-    "URL-NORMALIZATION-COLLISION",
-    "MULTI-TENANT-CACHE-COMPLIANCE-ISOLATION",
-    "PER-KEY-USAGE-METERING"
+    "FIRECRAWL-BATCH-FETCH-AND-SITE-MAP",
+    "GOOGLE-HOSTLESS-REDIRECT-URL-CLEANER",
+    "VERMILION-GOLD-BRAND-UI"
   ],
   "artifact": {
-    "filename": "truesight-v1.0.2.tar.gz",
+    "filename": "truesight-v1.1.0.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {

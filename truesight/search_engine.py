@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import urllib.parse
 from typing import Any
 
 import httpx
@@ -15,6 +16,26 @@ SEARXNG_HEADERS = {
     "X-Real-IP": "127.0.0.1",
     "Accept": "application/json",
 }
+
+
+def clean_search_url(raw_url: str) -> str:
+    """Clean or drop malformed redirect URLs (e.g. Google's hostless `http:///url?opi=...`)."""
+    s = str(raw_url or "").strip()
+    if not s:
+        return ""
+    u = urllib.parse.urlsplit(s)
+    if u.scheme not in ("http", "https"):
+        return ""
+    if not u.netloc:
+        qs = urllib.parse.parse_qs(u.query)
+        for key in ("q", "url", "u"):
+            for cand in qs.get(key, []):
+                if cand.startswith(("http://", "https://")):
+                    cu = urllib.parse.urlsplit(cand)
+                    if cu.netloc:
+                        return cand
+        return ""
+    return s
 
 
 class SearchEngine:
@@ -83,7 +104,7 @@ class SearchEngine:
         results: list[dict[str, Any]] = []
         engines_used: list[str] = []
         for item in raw_items:
-            url = str(item.get("url") or "").strip()
+            url = clean_search_url(str(item.get("url") or ""))
             if not url:
                 continue
             norm = normalize_url(url)

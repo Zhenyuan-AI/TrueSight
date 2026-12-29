@@ -9,6 +9,7 @@ from unittest.mock import patch
 from truesight.config import TrueSightConfig
 from truesight.fetch_funnel import extract_clean_content, needs_js_upgrade
 from truesight.mcp_server import TOOLS_SCHEMA, TrueSightApp
+from truesight.search_engine import clean_search_url
 from truesight.security import CallerIdentity
 
 
@@ -22,6 +23,17 @@ class TestFunnelAndMcp(unittest.TestCase):
         title, body, ext = extract_clean_content('{"ok": true}', "application/json", "https://api.example.com")
         self.assertEqual(ext, "raw")
         self.assertEqual(body, '{"ok": true}')
+
+    def test_clean_search_url_drops_malformed_google_redirects(self) -> None:
+        self.assertEqual(clean_search_url("http:///url?opi=89978449&q=CAESgwEB"), "")
+        self.assertEqual(
+            clean_search_url("http:///url?q=https://example.com/page&sa=U"),
+            "https://example.com/page",
+        )
+        self.assertEqual(
+            clean_search_url("https://github.com/firecrawl/firegeo"),
+            "https://github.com/firecrawl/firegeo",
+        )
 
     def test_funnel_auto_upgrades_from_l1_to_l2_and_caches(self) -> None:
         with tempfile.TemporaryDirectory() as td:
