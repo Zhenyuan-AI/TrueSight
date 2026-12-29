@@ -8,14 +8,9 @@ import urllib.parse
 from typing import Any
 
 import httpx
-from bs4 import BeautifulSoup
-
-try:
-    from markdownify import markdownify as md
-except Exception:
-    md = None
 
 from truesight.config import TrueSightConfig
+from truesight.content_extract import extract_clean_content, needs_js_upgrade, trafilatura
 from truesight.routing import ExitPoolRouter
 from truesight.security import CallerIdentity, is_safe_public_url
 from truesight.storage import TrueSightStorage
@@ -24,67 +19,6 @@ try:
     from curl_cffi import requests as cffi_requests
 except Exception:
     cffi_requests = None
-
-try:
-    import trafilatura
-except Exception:
-    trafilatura = None
-
-CHALLENGE_MARKERS = (
-    "just a moment...",
-    "cf-browser-verification",
-    "checking your browser",
-    "enable javascript and cookies",
-    "verify you are human",
-    "ddos-guard",
-)
-
-
-def extract_clean_content(html: str, content_type: str, final_url: str) -> tuple[str, str, str]:
-    """Return (title, markdown_content, extractor_name)."""
-    ct = (content_type or "").lower()
-    if any(k in ct for k in ("application/json", "text/plain", "text/markdown", "application/xml", "text/xml")):
-        return "", html.strip()[:40000], "raw"
-
-    soup = BeautifulSoup(html, "html.parser")
-    title = (soup.title.string or "").strip()[:200] if soup.title and soup.title.string else ""
-
-    if trafilatura is not None:
-        try:
-            extracted = trafilatura.extract(
-                html,
-                url=final_url,
-                output_format="markdown",
-                include_links=True,
-                include_tables=True,
-                favor_precision=False,
-            )
-            if extracted and len(extracted.strip()) >= 120:
-                return title, extracted.strip()[:40000], "trafilatura"
-        except Exception:
-            pass
-
-    for tag in soup(["script", "style", "noscript", "svg", "iframe", "nav", "header", "footer", "aside", "form"]):
-        tag.decompose()
-    main_node = soup.find("article") or soup.find("main") or soup.body or soup
-    if md is not None:
-        text_md = md(str(main_node), heading_style="ATX", strip=["img"]).strip()
-    else:
-        text_md = main_node.get_text("\n", strip=True)
-    lines = [ln.strip() for ln in text_md.splitlines() if ln.strip()]
-    return title, "\n".join(lines)[:40000], "bs4"
-
-
-def needs_js_upgrade(status_code: int, html: str, extracted_md: str) -> bool:
-    """Heuristic detecting JS-rendered SPA shells or anti-bot challenge pages."""
-    if status_code in (403, 429, 503):
-        return True
-    low = (html or "")[:6000].lower()
-    if any(m in low for m in CHALLENGE_MARKERS):
-        return True
-    if len(html or "") > 1500 and len(extracted_md.strip()) < 120:
-        return True
-    return False
 
 
 class FetchFunnel:
@@ -164,24 +98,82 @@ class FetchFunnel:
             return status, current, headers.get("content-type", ""), text, ""
         return 0, current, "", "", f"too many redirects (>{self.cfg.max_redirects})"
 
-    def _render_tier2(self, raw_url: str, screenshot: bool = False) -> dict[str, Any]:
-        """Tier-2 lightweight browser adapter (Obscura HTTP/CDP bridge)."""
+    def _preflight_redirect_chain(self, raw_url: str, proxy_url: str = "") -> tuple[bool, str, str]:
+        """Resolve and SSRF-validate every HTTP redirect hop BEFORE invoking L2/L3 browsers.
+
+        Returns (ok, resolved_safe_url, error_reason).
+        """
+        current = raw_url
+        proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
+        for _ in range(self.cfg.max_redirects + 1):
+            ok, reason = is_safe_public_url(current)
+            if not ok:
+                return False, current, f"redirect blocked: {reason}"
+            try:
+                if cffi_requests is not None:
+                    resp = cffi_requests.get(
+                        current,
+                        impersonate="chrome",
+                        timeout=min(self.cfg.request_timeout_sec, 10.0),
+                        allow_redirects=False,
+                        proxies=proxies,
+                    )
+                    status = int(resp.status_code)
+                    headers = {k.lower(): v for k, v in resp.headers.items()}
+                else:
+                    with httpx.Client(
+                        timeout=min(self.cfg.request_timeout_sec, 10.0),
+                        follow_redirects=False,
+                        proxy=proxy_url or None,
+                    ) as client:
+                        resp = client.get(current, headers={"User-Agent": "Mozilla/5.0"})
+                        status = int(resp.status_code)
+                        headers = {k.lower(): v for k, v in resp.headers.items()}
+            except Exception:
+                # Non-redirect network/TLS quirks are left to L2/L3 (which still enforce post/route guards)
+                return True, current, ""
+            if status in (301, 302, 303, 307, 308) and headers.get("location"):
+                nxt = urllib.parse.urljoin(current, headers["location"].strip())
+                nxt_ok, nxt_reason = is_safe_public_url(nxt)
+                if not nxt_ok:
+                    return False, nxt, f"redirect blocked before browser request: {nxt_reason}"
+                current = nxt
+                continue
+            return True, current, ""
+        return False, current, f"too many redirects (>{self.cfg.max_redirects})"
+
+    def _render_tier2(
+        self, raw_url: str, proxy_url: str = "", screenshot: bool = False
+    ) -> dict[str, Any]:
+        """Tier-2 lightweight browser adapter (Obscura HTTP/CDP bridge) with pre- & post-hop SSRF guards."""
         if not self.cfg.tier2_cdp_url:
             return {"ok": False, "error": "tier2 lightweight browser endpoint not configured"}
-        ok, reason = is_safe_public_url(raw_url)
-        if not ok:
-            return {"ok": False, "error": reason}
+        pre_ok, safe_url, pre_err = self._preflight_redirect_chain(raw_url, proxy_url=proxy_url)
+        if not pre_ok:
+            return {"ok": False, "error": pre_err, "layer_used": "L2"}
         endpoint = self.cfg.tier2_cdp_url.rstrip("/")
         try:
             with httpx.Client(timeout=self.cfg.request_timeout_sec) as client:
                 r = client.post(
                     f"{endpoint}/render",
-                    json={"url": raw_url, "screenshot": bool(screenshot)},
+                    json={
+                        "url": safe_url,
+                        "screenshot": bool(screenshot),
+                        "follow_redirects": False,
+                        "block_private_ips": True,
+                    },
                 )
                 r.raise_for_status()
                 data = r.json()
+            for hop in data.get("redirect_chain") or []:
+                h_ok, h_reason = is_safe_public_url(str(hop))
+                if not h_ok:
+                    return {"ok": False, "error": f"L2 redirect blocked: {h_reason}", "layer_used": "L2"}
+            final_url = str(data.get("final_url") or safe_url)
+            f_ok, f_reason = is_safe_public_url(final_url)
+            if not f_ok:
+                return {"ok": False, "error": f"L2 final_url blocked: {f_reason}", "layer_used": "L2"}
             html = str(data.get("html") or "")
-            final_url = str(data.get("final_url") or raw_url)
             title, clean_md, extractor = extract_clean_content(html, "text/html", final_url)
             out: dict[str, Any] = {
                 "ok": True,
@@ -196,19 +188,19 @@ class FetchFunnel:
                 out["screenshot_b64"] = str(data["screenshot_b64"])
             return out
         except Exception as exc:
-            return {"ok": False, "error": f"L2 render failed: {exc}"}
+            return {"ok": False, "error": f"L2 render failed: {exc}", "layer_used": "L2"}
 
     def _render_tier3(
         self, raw_url: str, proxy_url: str = "", screenshot: bool = False
     ) -> dict[str, Any]:
-        """Tier-3 on-demand anti-bot headless browser (Patchright/Playwright) with concurrency guard."""
+        """Tier-3 anti-bot headless browser with pre-flight + per-request page.route SSRF interception."""
         if not self.cfg.tier3_enabled:
-            return {"ok": False, "error": "tier3 heavy browser is disabled by config"}
-        ok, reason = is_safe_public_url(raw_url)
-        if not ok:
-            return {"ok": False, "error": reason}
+            return {"ok": False, "error": "tier3 heavy browser is disabled by config", "layer_used": "L3"}
+        pre_ok, safe_url, pre_err = self._preflight_redirect_chain(raw_url, proxy_url=proxy_url)
+        if not pre_ok:
+            return {"ok": False, "error": pre_err, "layer_used": "L3"}
         if not self._tier3_sem.acquire(timeout=10.0):
-            return {"ok": False, "error": "tier3 browser busy (concurrency limit reached)"}
+            return {"ok": False, "error": "tier3 browser busy (concurrency limit reached)", "layer_used": "L3"}
         try:
             try:
                 from patchright.sync_api import sync_playwright
@@ -220,20 +212,44 @@ class FetchFunnel:
             launch_kw: dict[str, Any] = {"headless": True}
             if proxy_url:
                 launch_kw["proxy"] = {"server": proxy_url}
+            blocked_nav_reason: list[str] = []
+
+            def _ssrf_route_guard(route: Any) -> None:
+                req_url = str(getattr(route.request, "url", "") or "")
+                is_nav = bool(getattr(route.request, "is_navigation_request", lambda: False)())
+                if req_url.startswith(("data:", "blob:", "about:")):
+                    route.continue_()
+                    return
+                ok_u, why = is_safe_public_url(req_url)
+                if not ok_u:
+                    if is_nav and not blocked_nav_reason:
+                        blocked_nav_reason.append(f"SSRF route guard blocked navigation: {why}")
+                    route.abort("blockedbyclient")
+                    return
+                route.continue_()
+
             with sync_playwright() as p:
                 browser = p.chromium.launch(**launch_kw)
                 try:
                     page = browser.new_page(viewport={"width": 1280, "height": 800})
-                    resp = page.goto(
-                        raw_url,
-                        wait_until="domcontentloaded",
-                        timeout=int(self.cfg.tier3_timeout_sec * 1000),
-                    )
+                    page.route("**/*", _ssrf_route_guard)
+                    try:
+                        resp = page.goto(
+                            safe_url,
+                            wait_until="domcontentloaded",
+                            timeout=int(self.cfg.tier3_timeout_sec * 1000),
+                        )
+                    except Exception as nav_exc:
+                        if blocked_nav_reason:
+                            return {"ok": False, "error": blocked_nav_reason[0], "layer_used": "L3"}
+                        raise nav_exc
+                    if blocked_nav_reason:
+                        return {"ok": False, "error": blocked_nav_reason[0], "layer_used": "L3"}
                     page.wait_for_timeout(1200)
                     final_url = page.url
                     f_ok, f_reason = is_safe_public_url(final_url)
                     if not f_ok:
-                        return {"ok": False, "error": f"redirect blocked: {f_reason}"}
+                        return {"ok": False, "error": f"redirect blocked: {f_reason}", "layer_used": "L3"}
                     html = page.content()
                     title = page.title() or ""
                     status = int(resp.status) if resp else 200
@@ -258,7 +274,7 @@ class FetchFunnel:
                 out["error"] = f"HTTP {status}"
             return out
         except Exception as exc:
-            return {"ok": False, "error": f"L3 render failed: {exc}"}
+            return {"ok": False, "error": f"L3 render failed: {exc}", "layer_used": "L3"}
         finally:
             self._tier3_sem.release()
 
@@ -346,7 +362,7 @@ class FetchFunnel:
 
         # Direct Tier-2 / Tier-3 requests
         if tier_mode == "l2":
-            res = self._render_tier2(raw_url, screenshot=screenshot)
+            res = self._render_tier2(raw_url, proxy_url=plan.primary_proxy, screenshot=screenshot)
             return self._finalize(caller, raw_url, res, plan.primary_pool, cap, is_private, t0, "browser_render")
         if tier_mode == "l3":
             res = self._render_tier3(raw_url, proxy_url=plan.primary_proxy, screenshot=screenshot)
@@ -366,7 +382,7 @@ class FetchFunnel:
         # Automatic funnel upgrade when in auto mode
         if tier_mode == "auto" and (err or needs_js_upgrade(status, body, clean_md)):
             if self.cfg.tier2_cdp_url:
-                t2 = self._render_tier2(raw_url, screenshot=screenshot)
+                t2 = self._render_tier2(raw_url, proxy_url=plan.primary_proxy, screenshot=screenshot)
                 if t2.get("ok"):
                     return self._finalize(caller, raw_url, t2, used_pool, cap, is_private, t0, "web_fetch")
             if self.cfg.tier3_enabled:

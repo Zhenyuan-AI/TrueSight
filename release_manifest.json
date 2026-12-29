@@ -1,13 +1,19 @@
 {
   "schema_version": "1.0",
   "project_id": "truesight",
+  "display_name": "TrueSight · 真瞳之眼",
   "name": "TrueSight",
   "repo": "Zhenyuan-AI/TrueSight",
-  "version": "1.0.0",
-  "tag": "v1.0.0",
+  "version": "1.0.1",
+  "tag": "v1.0.1",
   "license": "Apache-2.0",
+  "entry_health_cmd": "python -m unittest discover -s tests -v",
+  "changelog": "Fix high-severity L2/L3 SSRF redirect gap: enforce pre-flight redirect chain validation before L2/L3 browser dispatch, add L2 final_url/redirect_chain validation, and install Playwright page.route pre-request SSRF guard for L3 navigation and subresources.",
+  "fixed_issues": [
+    "SSRF-L2-L3-PRE-REQUEST-REDIRECT-GUARD"
+  ],
   "artifact": {
-    "filename": "truesight-v1.0.0.tar.gz",
+    "filename": "truesight-v1.0.1.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {
@@ -30,7 +36,7 @@
     {
       "id": "security_isolation",
       "title": "SSRF 逐跳拦截与多租户合规隔离",
-      "description": "验证内网/环回/CGNAT/云元数据 SSRF 逐跳拦截、Bearer 多租户鉴权，以及商业租户物理禁止路由至 internal_mobile 手机出口池。"
+      "description": "验证 L1/L2/L3 在请求发出前对内网/环回/CGNAT/云元数据 302 重定向的逐跳拦截、Bearer 多租户鉴权，以及商业租户物理禁止路由至 internal_mobile 手机出口池。"
     },
     {
       "id": "cache_perf",

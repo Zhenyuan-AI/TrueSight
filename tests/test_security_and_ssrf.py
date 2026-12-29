@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from truesight.config import TrueSightConfig
+from truesight.fetch_funnel import FetchFunnel
+from truesight.routing import ExitPoolRouter
 from truesight.security import authenticate_bearer, is_safe_public_url
+from truesight.storage import TrueSightStorage
 
 
 class TestSecurityAndHygiene(unittest.TestCase):
@@ -56,6 +62,135 @@ class TestSecurityAndHygiene(unittest.TestCase):
             self.assertFalse(comm.allow_internal_mobile_pool)
 
             self.assertIsNone(authenticate_bearer("Bearer wrong", cfg))
+
+    def test_l1_l2_l3_block_302_redirect_to_private_ips_before_request(self) -> None:
+        """Public URL returning 302 -> 127.0.0.1 / 169.254.169.254 / 100.64.x.x must be blocked before hitting target."""
+        private_targets = (
+            "http://127.0.0.1:8080/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/internal",
+        )
+        public_entry = "https://public.example.com/bounce"
+
+        def fake_is_safe(url: str) -> tuple[bool, str]:
+            if url.startswith("https://public.example.com"):
+                return True, "ok"
+            return is_safe_public_url(url)
+
+        for target in private_targets:
+            with tempfile.TemporaryDirectory() as td:
+                cfg = TrueSightConfig(
+                    data_dir=Path(td),
+                    tier2_cdp_url="http://127.0.0.1:9222",
+                    tier3_enabled=True,
+                )
+                funnel = FetchFunnel(cfg, ExitPoolRouter(cfg), TrueSightStorage(cfg.cache_db))
+
+                requested_urls: list[str] = []
+
+                class _FakeResp:
+                    def __init__(self, code: int, loc: str = "") -> None:
+                        self.status_code = code
+                        self.headers = {"location": loc} if loc else {}
+                        self.text = ""
+
+                class _FakeHttpxClient:
+                    def __init__(self, *a, **kw) -> None:
+                        pass
+                    def __enter__(self):
+                        return self
+                    def __exit__(self, *a):
+                        return False
+                    def get(self, url: str, **kw):
+                        requested_urls.append(url)
+                        if url == public_entry:
+                            return _FakeResp(302, target)
+                        raise AssertionError(f"SSRF leak! Requested private URL: {url}")
+                    def post(self, url: str, **kw):
+                        raise AssertionError(f"L2 sidecar must not be called when preflight blocked: {url}")
+
+                with (
+                    patch("truesight.fetch_funnel.cffi_requests", None),
+                    patch("truesight.fetch_funnel.httpx.Client", _FakeHttpxClient),
+                    patch("truesight.fetch_funnel.is_safe_public_url", side_effect=fake_is_safe),
+                ):
+                    # L1 must block before requesting target
+                    st, _, _, _, err = funnel._safe_http_get(public_entry)
+                    self.assertEqual(st, 0)
+                    self.assertIn("SSRF", err)
+                    self.assertEqual(requested_urls, [public_entry])
+
+                    # L2 must block in preflight before POSTing to sidecar
+                    res_l2 = funnel._render_tier2(public_entry)
+                    self.assertFalse(res_l2["ok"])
+                    self.assertIn("SSRF", res_l2["error"])
+
+                    # L3 must block in preflight before launching browser
+                    res_l3 = funnel._render_tier3(public_entry)
+                    self.assertFalse(res_l3["ok"])
+                    self.assertIn("SSRF", res_l3["error"])
+
+    def test_l3_page_route_blocks_runtime_redirect_before_network_send(self) -> None:
+        """Even if preflight passes, L3 page.route must abort any navigation/subresource to private IP."""
+        with tempfile.TemporaryDirectory() as td:
+            cfg = TrueSightConfig(data_dir=Path(td), tier3_enabled=True)
+            funnel = FetchFunnel(cfg, ExitPoolRouter(cfg), TrueSightStorage(cfg.cache_db))
+
+            aborted_urls: list[str] = []
+
+            class _FakeRoute:
+                def __init__(self, url: str, is_nav: bool) -> None:
+                    self.request = types.SimpleNamespace(
+                        url=url, is_navigation_request=lambda: is_nav
+                    )
+                def abort(self, reason: str = "") -> None:
+                    aborted_urls.append(self.request.url)
+                def continue_(self) -> None:
+                    raise AssertionError(f"Private URL should never continue: {self.request.url}")
+
+            class _FakePage:
+                def __init__(self) -> None:
+                    self._handler = None
+                    self.url = "https://public.example.com/start"
+                def route(self, pattern: str, handler) -> None:
+                    self._handler = handler
+                def goto(self, url: str, **kw):
+                    assert self._handler is not None
+                    # Simulate browser attempting to follow 302 -> metadata IP
+                    self._handler(_FakeRoute("http://169.254.169.254/latest/meta-data/", True))
+                    raise RuntimeError("net::ERR_BLOCKED_BY_CLIENT")
+                def wait_for_timeout(self, ms: int) -> None:
+                    pass
+                def content(self) -> str:
+                    return ""
+                def title(self) -> str:
+                    return ""
+
+            class _FakeBrowser:
+                def new_page(self, **kw):
+                    return _FakePage()
+                def close(self) -> None:
+                    pass
+
+            class _FakePW:
+                def __enter__(self):
+                    return types.SimpleNamespace(chromium=types.SimpleNamespace(launch=lambda **kw: _FakeBrowser()))
+                def __exit__(self, *a):
+                    return False
+
+            fake_mod = types.ModuleType("patchright.sync_api")
+            fake_mod.sync_playwright = lambda: _FakePW()
+            fake_pkg = types.ModuleType("patchright")
+            fake_pkg.sync_api = fake_mod
+
+            with (
+                patch.dict(sys.modules, {"patchright": fake_pkg, "patchright.sync_api": fake_mod}),
+                patch.object(funnel, "_preflight_redirect_chain", return_value=(True, "https://public.example.com/start", "")),
+            ):
+                res = funnel._render_tier3("https://public.example.com/start")
+                self.assertFalse(res["ok"])
+                self.assertIn("SSRF route guard", res["error"])
+                self.assertEqual(aborted_urls, ["http://169.254.169.254/latest/meta-data/"])
 
     def test_commercial_hygiene_zero_hardcoded_secrets_or_private_domains(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent

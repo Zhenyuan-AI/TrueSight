@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from scripts.build_release import build_release
+from truesight import __version__
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -15,8 +16,10 @@ class TestReleasePackaging(unittest.TestCase):
     def test_release_manifest_schema_and_dimensions(self) -> None:
         m = json.loads((ROOT / "release_manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(m["project_id"], "truesight")
+        self.assertEqual(m["display_name"], "TrueSight · 真瞳之眼")
         self.assertEqual(m["repo"], "Zhenyuan-AI/TrueSight")
-        self.assertEqual(m["version"], "1.0.0")
+        self.assertEqual(m["version"], __version__)
+        self.assertTrue(bool(m.get("entry_health_cmd")))
         dims = [d["id"] for d in m["test_dimensions"]]
         self.assertEqual(
             dims,
