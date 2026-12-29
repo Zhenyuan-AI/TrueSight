@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>TrueSight · 真瞳控制台</title>
+<title>TrueSight · 真瞳之眼</title>
 <style>
   :root {
     --bg: #090b10; --panel: #111520; --panel-2: #171c2b; --border: #232a3d;
@@ -112,7 +112,7 @@
   <div class="auth-box">
     <div class="brand" style="margin-bottom:14px;">
       <div class="logo">瞳</div>
-      <div><h1>TrueSight · 真瞳</h1><small>请输入访问令牌解锁控制台</small></div>
+      <div><h1>TrueSight · 真瞳之眼</h1><small>请输入访问令牌解锁控制台</small></div>
     </div>
     <input id="tokenInput" type="password" placeholder="粘贴 Bearer Token..." style="width:100%;margin-bottom:12px;" />
     <button id="loginBtn" class="primary" style="width:100%;">解锁进入</button>
@@ -125,7 +125,7 @@
     <div class="brand">
       <div class="logo">瞳</div>
       <div>
-        <h1>TrueSight · 真瞳 <span id="verTag" class="badge">v1.0.0</span></h1>
+        <h1>TrueSight · 真瞳之眼 <span id="verTag" class="badge">v1.0.0</span></h1>
         <small>三层采集漏斗 · 合规出口池隔离 · 共享缓存与计量底座</small>
       </div>
     </div>
@@ -344,8 +344,19 @@ async function doSearch() {
 function jumpFetch(url) { switchTab("fetch"); document.getElementById("urlInput").value = url; doFetch(); }
 
 async function doFetch() {
+  const raw = document.getElementById("urlInput").value.trim();
+  if (!raw) return;
+  if (!/^https?:\/\//i.test(raw)) {
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(raw)) {
+      document.getElementById("urlInput").value = "https://" + raw;
+    } else {
+      switchTab("search");
+      document.getElementById("qInput").value = raw;
+      doSearch();
+      return;
+    }
+  }
   const url = document.getElementById("urlInput").value.trim();
-  if (!url) return;
   const btn = document.getElementById("fetchBtn");
   btn.disabled = true; btn.textContent = "处理中...";
   document.getElementById("fetchBox").classList.add("hidden");

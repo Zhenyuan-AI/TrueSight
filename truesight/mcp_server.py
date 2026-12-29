@@ -11,6 +11,7 @@ from typing import Any
 from truesight import __version__
 from truesight.config import TrueSightConfig
 from truesight.fetch_funnel import FetchFunnel
+from truesight.firecrawl_ops import run_batch_fetch, run_site_map
 from truesight.routing import ExitPoolRouter
 from truesight.search_engine import SearchEngine
 from truesight.security import authenticate_bearer
@@ -80,6 +81,36 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "batch_fetch",
+        "description": "Concurrently fetch up to 20 public URLs through the 3-tier funnel with deduplication and shared cache.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "urls": {"type": "array", "items": {"type": "string"}, "description": "List of public http/https URLs (max 20)"},
+                "max_chars": {"type": "integer", "description": "Max Markdown chars per URL (default 8000)"},
+                "route": {"type": "string", "description": "auto, datacenter/direct, internal_mobile/exit_node, or commercial_res"},
+                "tier": {"type": "string", "description": "auto, l1, l2, or l3 (default auto)"},
+                "concurrency": {"type": "integer", "description": "Worker threads (1-8, default 4)"},
+                "private": {"type": "boolean", "description": "If true, never store results in shared cache"},
+            },
+            "required": ["urls"],
+        },
+    },
+    {
+        "name": "site_map",
+        "description": "Discover public URLs on a website via sitemap.xml and homepage link extraction.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Target site URL (e.g. https://docs.example.com)"},
+                "limit": {"type": "integer", "description": "Max URLs to return (1-200, default 50)"},
+                "include_subdomains": {"type": "boolean", "description": "Include subdomains (default false)"},
+                "route": {"type": "string", "description": "auto, datacenter/direct, internal_mobile/exit_node, or commercial_res"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
         "name": "search_mcp_status",
         "description": "Return TrueSight health, 3-tier engine readiness, exit pool status, and 24h usage stats.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -139,6 +170,26 @@ class TrueSightApp:
                 tier=tier,
                 is_private=bool(args.get("private", False)),
                 screenshot=bool(args.get("screenshot", False)),
+            )
+        if tname == "batch_fetch":
+            return run_batch_fetch(
+                self.funnel,
+                caller,
+                args.get("urls") or [],
+                max_chars=args.get("max_chars", 8000),
+                route=args.get("route", "auto"),
+                tier=args.get("tier", "auto"),
+                concurrency=args.get("concurrency", 4),
+                is_private=bool(args.get("private", False)),
+            )
+        if tname == "site_map":
+            return run_site_map(
+                self.funnel,
+                caller,
+                args.get("url", ""),
+                limit=args.get("limit", 50),
+                include_subdomains=bool(args.get("include_subdomains", False)),
+                route=args.get("route", "auto"),
             )
         if tname == "search_mcp_status":
             return build_status_payload(self.search, self.funnel, self.router, self.storage)

@@ -1,4 +1,4 @@
-# TrueSight · 真瞳
+# TrueSight · 真瞳之眼
 
 Commercial-grade, isolated **Search, 3-Tier Fetch Funnel & Render MCP Server** built for AI Agents and multi-bot teams.
 
@@ -56,6 +56,8 @@ python -m unittest discover -s tests -v
 | `web_fetch` | Cost-aware 3-tier fetch (`auto` / `l1` / `l2` / `l3`) + compliant exit routing |
 | `fetch_cached` | Zero-network read from shared deduplication cache |
 | `browser_render` | Explicit JS rendering (`l2` / `l3`) with optional base64 PNG screenshot |
+| `batch_fetch` | Concurrent multi-URL fetch (up to 20 URLs) through the 3-tier funnel |
+| `site_map` | Website URL discovery via `sitemap.xml` and homepage link extraction |
 | `search_mcp_status` | Live health, 3-tier readiness, exit pools, and 24h usage stats |
 
 ## License
