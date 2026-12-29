@@ -330,11 +330,18 @@ class FetchFunnel:
             return {"ok": False, "url": raw_url, "error": reason}
         cap = max(500, min(int(max_chars or 12000), 40000))
         tier_mode = str(tier or "auto").strip().lower()
+        if tier_mode not in ("auto", "l1", "l2", "l3"):
+            return {"ok": False, "url": raw_url, "error": f"invalid tier: {tier_mode}"}
         t0 = time.perf_counter()
+
+        # Resolve compliant exit pool BEFORE cache lookup so forbidden routes are never bypassed by cache
+        plan, plan_err = self.router.resolve(raw_url, route, caller)
+        if plan is None:
+            return {"ok": False, "url": raw_url, "error": plan_err}
 
         if not bypass_cache and not is_private and not screenshot and tier_mode in ("auto", "l1"):
             hit = self.storage.get_cached(raw_url, tenant_type=caller.tenant_type)
-            if hit:
+            if hit and (tier_mode != "l1" or str(hit.get("layer_used") or "").upper() == "L1"):
                 latency_ms = round((time.perf_counter() - t0) * 1000, 1)
                 self.storage.record_usage(
                     key_id=caller.key_id, tenant_type=caller.tenant_type,
@@ -356,10 +363,6 @@ class FetchFunnel:
                     "content": hit["content"][:cap],
                 }
 
-        plan, plan_err = self.router.resolve(raw_url, route, caller)
-        if plan is None:
-            return {"ok": False, "url": raw_url, "error": plan_err}
-
         # Direct Tier-2 / Tier-3 requests
         if tier_mode == "l2":
             res = self._render_tier2(raw_url, proxy_url=plan.primary_proxy, screenshot=screenshot)
@@ -380,7 +383,8 @@ class FetchFunnel:
         title, clean_md, extractor = ("", "", "none") if err else extract_clean_content(body, ctype, final_url)
 
         # Automatic funnel upgrade when in auto mode
-        if tier_mode == "auto" and (err or needs_js_upgrade(status, body, clean_md)):
+        js_upgrade_needed = (not err) and needs_js_upgrade(status, body, clean_md)
+        if tier_mode == "auto" and (err or js_upgrade_needed):
             if self.cfg.tier2_cdp_url:
                 t2 = self._render_tier2(raw_url, proxy_url=plan.primary_proxy, screenshot=screenshot)
                 if t2.get("ok"):
@@ -389,6 +393,19 @@ class FetchFunnel:
                 t3 = self._render_tier3(raw_url, proxy_url=plan.primary_proxy, screenshot=screenshot)
                 if t3.get("ok"):
                     return self._finalize(caller, raw_url, t3, used_pool, cap, is_private, t0, "web_fetch")
+            if js_upgrade_needed and status < 400:
+                return self._finalize(
+                    caller, raw_url,
+                    {
+                        "ok": False,
+                        "final_url": final_url,
+                        "status": status,
+                        "layer_used": "L1",
+                        "js_required": True,
+                        "error": "JS-rendered or anti-bot shell detected; L2/L3 browser unavailable or failed",
+                    },
+                    used_pool, cap, is_private, t0, "web_fetch",
+                )
 
         if err:
             return self._finalize(

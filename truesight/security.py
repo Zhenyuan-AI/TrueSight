@@ -83,9 +83,11 @@ def _load_api_keys(keys_file: Path) -> list[dict]:
 
 
 def authenticate_bearer(auth_header: str, cfg: TrueSightConfig) -> CallerIdentity | None:
-    """Authenticate Bearer token against master internal token or multi-tenant api_keys.json."""
+    """Authenticate strict Bearer token against master internal token or multi-tenant api_keys.json."""
     raw = str(auth_header or "").strip()
-    cand = raw[7:].strip() if raw.lower().startswith("bearer ") else raw
+    if not raw.lower().startswith("bearer "):
+        return None
+    cand = raw[7:].strip()
     if not cand:
         return None
 

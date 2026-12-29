@@ -72,34 +72,8 @@ class SearchEngine:
             r.raise_for_status()
             return r.json()
 
-    def search(
-        self,
-        caller: CallerIdentity,
-        query: str,
-        categories: str = "general",
-        limit: int = 8,
-        language: str = "auto",
-        time_range: str = "",
-        engines: str = "",
-    ) -> dict[str, Any]:
-        q = str(query or "").strip()
-        if not q:
-            return {"ok": False, "error": "query is required"}
-        lim = max(1, min(int(limit or 8), 20))
-        cat = str(categories or "general").strip() or "general"
-        lang = str(language or "auto").strip()
-        tr = str(time_range or "").strip().lower()
-        eng = str(engines or "").strip()
-
-        t0 = time.perf_counter()
-        data = self._query(q, cat, lang, tr, eng)
-        raw_items = data.get("results") or []
-        fallback_used = ""
-        if not raw_items and not eng and cat != "general":
-            data = self._query(q, "general", lang, tr, "")
-            raw_items = data.get("results") or []
-            fallback_used = "general"
-
+    @staticmethod
+    def _collect_results(raw_items: list[dict[str, Any]], lim: int) -> tuple[list[dict[str, Any]], list[str]]:
         seen: set[str] = set()
         results: list[dict[str, Any]] = []
         engines_used: list[str] = []
@@ -124,6 +98,56 @@ class SearchEngine:
             )
             if len(results) >= lim:
                 break
+        return results, engines_used
+
+    def search(
+        self,
+        caller: CallerIdentity,
+        query: str,
+        categories: str = "general",
+        limit: int = 8,
+        language: str = "auto",
+        time_range: str = "",
+        engines: str = "",
+    ) -> dict[str, Any]:
+        q = str(query or "").strip()
+        if not q:
+            return {"ok": False, "error": "query is required"}
+        lim = max(1, min(int(limit or 8), 20))
+        cat = str(categories or "general").strip() or "general"
+        lang = str(language or "auto").strip()
+        tr = str(time_range or "").strip().lower()
+        eng = str(engines or "").strip()
+
+        t0 = time.perf_counter()
+        try:
+            data = self._query(q, cat, lang, tr, eng)
+            results, engines_used = self._collect_results(data.get("results") or [], lim)
+            fallback_used = ""
+            if not results and not eng and cat != "general":
+                data = self._query(q, "general", lang, tr, "")
+                results, engines_used = self._collect_results(data.get("results") or [], lim)
+                fallback_used = "general"
+        except Exception as exc:
+            latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+            self.storage.record_usage(
+                key_id=caller.key_id,
+                tenant_type=caller.tenant_type,
+                tool="web_search",
+                layer="searxng",
+                exit_pool="datacenter",
+                cache_hit=False,
+                ok=False,
+                latency_ms=latency_ms,
+                chars=0,
+            )
+            return {
+                "ok": False,
+                "query": q,
+                "error_type": "upstream_search_error",
+                "error": f"upstream search failed: {exc}",
+                "latency_ms": latency_ms,
+            }
 
         latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         self.storage.record_usage(

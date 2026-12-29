@@ -112,6 +112,16 @@ class TestRoutingAndStorage(unittest.TestCase):
             self.assertIsNotNone(comm_hit2)
             self.assertEqual(comm_hit2["exit_pool"], POOL_DATACENTER)
 
+            # Commercial recent_cache must never expose internal_mobile entries
+            comm_list = st.list_recent_cache(25, tenant_type="commercial")
+            self.assertTrue(all("internal_mobile" not in str(x.get("exit_pool")) for x in comm_list))
+
+            # max_age_sec <= 0 or cache_ttl_sec <= 0 must NEVER return stale cache
+            self.assertIsNone(st.get_cached(url, max_age_sec=0, tenant_type="commercial"))
+            self.assertIsNone(st.get_cached(url, max_age_sec=-5, tenant_type="commercial"))
+            st_zero = TrueSightStorage(Path(td) / "ts.db", cache_ttl_sec=0)
+            self.assertIsNone(st_zero.get_cached(url, tenant_type="commercial"))
+
     def test_commercial_tenant_cannot_use_internal_mobile_pool(self) -> None:
         cfg = TrueSightConfig(internal_mobile_proxy="http://127.0.0.1:1056")
         router = ExitPoolRouter(cfg)

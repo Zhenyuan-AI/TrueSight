@@ -21,7 +21,9 @@ def _extract_sitemap_locs(xml_text: str) -> list[str]:
     return [m.strip() for m in re.findall(r"<loc>\s*(https?://[^<\s]+)\s*</loc>", xml_text or "", re.I)]
 
 
-def _extract_same_domain_links(html: str, base_url: str, base_host: str) -> list[str]:
+def _extract_same_domain_links(
+    html: str, base_url: str, base_host: str, include_subdomains: bool = False
+) -> list[str]:
     links: list[str] = []
     soup = BeautifulSoup(html or "", "html.parser")
     for a in soup.find_all("a", href=True):
@@ -30,7 +32,10 @@ def _extract_same_domain_links(html: str, base_url: str, base_host: str) -> list
             continue
         full = urllib.parse.urljoin(base_url, href)
         u = urllib.parse.urlparse(full)
-        if u.scheme in ("http", "https") and (u.hostname or "").lower() == base_host:
+        chost = (u.hostname or "").lower()
+        if u.scheme in ("http", "https") and (
+            chost == base_host or (include_subdomains and chost.endswith("." + base_host))
+        ):
             links.append(full)
     return links
 
@@ -85,14 +90,19 @@ def run_site_map(
             _add(loc)
 
     # 2. Extract links from target page if still under cap
+    pg_ok = False
     if len(discovered) < cap:
         pg_status, final_url, _, pg_body, pg_err = funnel._safe_http_get(raw_url, plan.primary_proxy)
         if not pg_err and pg_status < 400:
+            pg_ok = True
             sources.append("html_links")
             _add(final_url)
-            for link in _extract_same_domain_links(pg_body, final_url, base_host):
+            for link in _extract_same_domain_links(
+                pg_body, final_url, base_host, include_subdomains=include_subdomains
+            ):
                 _add(link)
 
+    both_failed = (not sources) and (not pg_ok)
     latency_ms = round((time.perf_counter() - t0) * 1000, 1)
     funnel.storage.record_usage(
         key_id=caller.key_id,
@@ -101,10 +111,21 @@ def run_site_map(
         layer="L1",
         exit_pool=plan.primary_pool,
         cache_hit=False,
-        ok=True,
+        ok=not both_failed,
         latency_ms=latency_ms,
         chars=len(discovered),
     )
+    if both_failed:
+        return {
+            "ok": False,
+            "url": raw_url,
+            "host": base_host,
+            "count": 0,
+            "sources": [],
+            "latency_ms": latency_ms,
+            "error": "failed to fetch both sitemap.xml and target page",
+            "urls": [],
+        }
     return {
         "ok": True,
         "url": raw_url,
@@ -129,7 +150,7 @@ def run_batch_fetch(
     """Concurrently fetch multiple URLs through the 3-tier funnel with deduplication."""
     if not isinstance(urls, list) or not urls:
         return {"ok": False, "error": "urls must be a non-empty list"}
-    cleaned: list[str] = []
+    deduped: list[str] = []
     seen: set[str] = set()
     for raw in urls:
         s = str(raw or "").strip()
@@ -138,11 +159,13 @@ def run_batch_fetch(
         norm = normalize_url(s)
         if norm not in seen:
             seen.add(norm)
-            cleaned.append(s)
-        if len(cleaned) >= MAX_BATCH_URLS:
-            break
-    if not cleaned:
+            deduped.append(s)
+    if not deduped:
         return {"ok": False, "error": "no valid URLs provided"}
+
+    truncated = len(deduped) > MAX_BATCH_URLS
+    dropped_count = max(0, len(deduped) - MAX_BATCH_URLS)
+    cleaned = deduped[:MAX_BATCH_URLS]
 
     workers = max(1, min(int(concurrency or 4), 8, len(cleaned)))
     t0 = time.perf_counter()
@@ -163,11 +186,17 @@ def run_batch_fetch(
         results = list(pool.map(_one, cleaned))
 
     ok_count = sum(1 for r in results if r.get("ok"))
-    return {
-        "ok": True,
+    out: dict[str, Any] = {
+        "ok": ok_count > 0,
         "total": len(results),
         "succeeded": ok_count,
         "failed": len(results) - ok_count,
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
         "results": results,
     }
+    if truncated:
+        out["truncated"] = True
+        out["dropped_count"] = dropped_count
+    if ok_count == 0:
+        out["error"] = "all batch_fetch URLs failed"
+    return out

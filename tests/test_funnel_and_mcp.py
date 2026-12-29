@@ -129,6 +129,55 @@ class TestFunnelAndMcp(unittest.TestCase):
                 self.assertEqual(bf["total"], 2)
                 self.assertEqual(bf["succeeded"], 2)
 
+    def test_v112_security_isolation_and_funnel_edge_cases(self) -> None:
+        from truesight.ui_api import build_health_payload, build_status_payload, handle_console_post
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = TrueSightConfig(data_dir=Path(td), internal_mobile_proxy="http://127.0.0.1:1056")
+            app = TrueSightApp(cfg)
+            comm_admin = CallerIdentity(key_id="comm_admin", tenant_type="commercial", role="admin")
+            int_admin = CallerIdentity(key_id="master", tenant_type="internal", role="admin")
+
+            # D1: Commercial admin cannot clear global cache
+            code, res_clr = handle_console_post("/api/cache/clear", {}, comm_admin, app.search, app.funnel, app.storage)
+            self.assertEqual(code, 403)
+            self.assertFalse(res_clr["ok"])
+
+            # D2/D3: /health hides stats/by_key; commercial status hides internal_mobile & other key_ids
+            app.storage.record_usage(key_id="master", tenant_type="internal", tool="web_search", ok=True, latency_ms=50.0)
+            h = build_health_payload(app.search)
+            self.assertNotIn("stats", h)
+            st_comm = build_status_payload(app.search, app.funnel, app.router, app.storage, caller=comm_admin, include_details=True)
+            self.assertNotIn("internal_mobile", st_comm["exit_pools"])
+            self.assertNotIn("tailscale_state", st_comm)
+            self.assertEqual(st_comm["stats"]["by_key"], [])
+
+            # D4: Cached datacenter entry must NOT bypass commercial compliance rejection for route=exit_node
+            app.storage.put_cached(
+                "https://example.com/a", "https://example.com/a", "A", "body " * 30,
+                "L1", "datacenter", "trafilatura", is_private=False,
+            )
+            with patch("truesight.fetch_funnel.is_safe_public_url", return_value=(True, "ok")):
+                r_bad = app.dispatch_tool("web_fetch", {"url": "https://example.com/a", "route": "exit_node"}, comm_admin)
+                self.assertFalse(r_bad["ok"])
+                self.assertIn("compliance", r_bad["error"])
+
+                # P2-1: JS shell in auto mode with L2/L3 unconfigured must return ok=False and not cache
+                js_shell = "<html><head><script>" + ("var x=1;" * 400) + "</script></head><body><div id='root'></div></body></html>"
+                with patch.object(
+                    app.funnel, "_safe_http_get",
+                    return_value=(200, "https://spa2.example.com", "text/html", js_shell, ""),
+                ):
+                    r_js = app.dispatch_tool("web_fetch", {"url": "https://spa2.example.com"}, int_admin)
+                    self.assertFalse(r_js["ok"])
+                    self.assertIsNone(app.storage.get_cached("https://spa2.example.com", tenant_type="internal"))
+
+                # P2-2: Invalid tier rejected cleanly
+                r_tier = app.dispatch_tool("web_fetch", {"url": "https://example.com/a", "tier": "l9"}, int_admin)
+                self.assertFalse(r_tier["ok"])
+                r_br = app.dispatch_tool("browser_render", {"url": "https://example.com/a", "tier": "l1"}, int_admin)
+                self.assertFalse(r_br["ok"])
+
     def test_microkernel_line_limit_under_500(self) -> None:
         pkg_dir = Path(__file__).resolve().parent.parent / "truesight"
         for p in pkg_dir.rglob("*.py"):

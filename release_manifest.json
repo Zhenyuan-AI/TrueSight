@@ -6,16 +6,19 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.1.1",
-  "tag": "v1.1.1",
+  "version": "1.1.2",
+  "tag": "v1.1.2",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Align Web Console theme 1:1 to exact brand design tokens (#C8401F background, #B53619 cards, #D9643F borders, #FBEFDC foreground, #F3CFA8 muted, #F5C77E gold).",
+  "changelog": "Security, funnel, and cache hardening: (1) restrict /api/cache/clear to internal+admin, isolate /health & commercial /api/status from internal pools/key_ids/recent_cache, enforce route compliance before cache lookup, and require strict Bearer prefix; (2) fail explicitly on unrendered JS shells instead of caching empty L1 results, validate tier strictly and match L1 cache layer, handle upstream search errors & post-clean fallback, report batch_fetch truncation/all-fail & site_map dual-fail/subdomains; (3) treat max_age_sec<=0 and CACHE_TTL_SEC<=0 as immediate cache expiry.",
   "fixed_issues": [
-    "BRAND-THEME-EXACT-COLOR-ALIGNMENT"
+    "MULTI-TENANT-STATUS-HEALTH-CACHE-CLEAR-ISOLATION",
+    "STRICT-BEARER-AND-PRE-CACHE-ROUTE-CHECK",
+    "FUNNEL-JS-SHELL-AND-TIER-VALIDATION",
+    "CACHE-ZERO-TTL-EXPIRY"
   ],
   "artifact": {
-    "filename": "truesight-v1.1.1.tar.gz",
+    "filename": "truesight-v1.1.2.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {

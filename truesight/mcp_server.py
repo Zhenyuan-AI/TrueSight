@@ -16,7 +16,12 @@ from truesight.routing import ExitPoolRouter
 from truesight.search_engine import SearchEngine
 from truesight.security import authenticate_bearer
 from truesight.storage import TrueSightStorage
-from truesight.ui_api import build_status_payload, handle_console_get, handle_console_post
+from truesight.ui_api import (
+    build_health_payload,
+    build_status_payload,
+    handle_console_get,
+    handle_console_post,
+)
 
 TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
@@ -160,7 +165,7 @@ class TrueSightApp:
         if tname == "browser_render":
             tier = str(args.get("tier") or "l2").strip().lower()
             if tier not in ("l2", "l3"):
-                tier = "l2"
+                return {"ok": False, "error": f"invalid browser_render tier: {tier} (expected l2 or l3)"}
             return self.funnel.fetch(
                 caller,
                 args.get("url", ""),
@@ -192,7 +197,7 @@ class TrueSightApp:
                 route=args.get("route", "auto"),
             )
         if tname == "search_mcp_status":
-            return build_status_payload(self.search, self.funnel, self.router, self.storage)
+            return build_status_payload(self.search, self.funnel, self.router, self.storage, caller=caller)
         return None
 
 
@@ -215,10 +220,7 @@ def make_handler(app: TrueSightApp) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             clean = self.path.split("?", 1)[0].rstrip("/") or "/"
             if clean == "/health":
-                self._send_json(
-                    HTTPStatus.OK,
-                    build_status_payload(app.search, app.funnel, app.router, app.storage),
-                )
+                self._send_json(HTTPStatus.OK, build_health_payload(app.search))
                 return
             ui_res = handle_console_get(
                 self.path, app.web_dir, self._caller(), app.search, app.funnel, app.router, app.storage

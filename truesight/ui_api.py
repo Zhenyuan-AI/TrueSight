@@ -62,31 +62,51 @@ def get_tailscale_status() -> tuple[str, str | None, list[dict[str, Any]]]:
     return state, exit_node_id, peers
 
 
+def build_health_payload(search: SearchEngine) -> dict[str, Any]:
+    """Minimal unauthenticated liveness payload (zero tenant/key_id/internal-pool leakage)."""
+    return {
+        "ok": True,
+        "service": "truesight-mcp",
+        "version": __version__,
+        "searxng_ok": search.check_health(),
+    }
+
+
 def build_status_payload(
     search: SearchEngine,
     funnel: FetchFunnel,
     router: ExitPoolRouter,
     storage: TrueSightStorage,
+    caller: CallerIdentity | None = None,
     include_details: bool = False,
 ) -> dict[str, Any]:
-    ts_state, ts_exit, peers = get_tailscale_status()
+    is_internal = caller is not None and caller.tenant_type == "internal"
+    is_internal_admin = is_internal and caller.role == "admin"
     pools = router.pool_health()
+    visible_pools = pools if is_internal else {k: v for k, v in pools.items() if k != "internal_mobile"}
+    scope_key = None if is_internal_admin else (caller.key_id if caller is not None else "__none__")
+
     payload: dict[str, Any] = {
         "ok": True,
         "service": "truesight-mcp",
         "version": __version__,
         "searxng_ok": search.check_health(),
         "tiers": funnel.tier_capabilities(),
-        "exit_pools": pools,
-        "cached_urls": storage.cache_count(),
-        "tailscale_state": ts_state,
-        "tailscale_exit_node": ts_exit,
-        "exit_node_proxy_ready": bool(pools["internal_mobile"]["ready"]),
-        "stats": storage.usage_summary(86400),
+        "exit_pools": visible_pools,
+        "cached_urls": storage.cache_count(tenant_type="internal" if is_internal else "commercial"),
+        "stats": storage.usage_summary(86400, key_id=scope_key),
     }
+    if is_internal:
+        ts_state, ts_exit, peers = get_tailscale_status()
+        payload["tailscale_state"] = ts_state
+        payload["tailscale_exit_node"] = ts_exit
+        payload["exit_node_proxy_ready"] = bool(pools["internal_mobile"]["ready"])
+        if include_details:
+            payload["peers"] = peers
     if include_details:
-        payload["peers"] = peers
-        payload["recent_cache"] = storage.list_recent_cache(25)
+        payload["recent_cache"] = storage.list_recent_cache(
+            25, tenant_type="internal" if is_internal else "commercial"
+        )
     return payload
 
 
@@ -108,7 +128,9 @@ def handle_console_get(
     if clean == "/api/status":
         if caller is None:
             return 401, "application/json; charset=utf-8", b'{"ok":false,"error":"unauthorized"}'
-        st = build_status_payload(search, funnel, router, storage, include_details=True)
+        st = build_status_payload(
+            search, funnel, router, storage, caller=caller, include_details=True
+        )
         st["caller"] = {"key_id": caller.key_id, "tenant_type": caller.tenant_type, "role": caller.role}
         return 200, "application/json; charset=utf-8", json.dumps(st, ensure_ascii=False).encode("utf-8")
     return None
@@ -165,7 +187,7 @@ def handle_console_post(
             is_private=bool(body.get("private", False)),
         )
     if clean == "/api/cache/clear":
-        if caller.role != "admin":
-            return 403, {"ok": False, "error": "admin role required"}
+        if not (caller.tenant_type == "internal" and caller.role == "admin"):
+            return 403, {"ok": False, "error": "internal admin role required"}
         return 200, {"ok": True, "removed": storage.clear_cache()}
     return None

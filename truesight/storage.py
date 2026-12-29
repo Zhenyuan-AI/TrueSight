@@ -97,7 +97,9 @@ class TrueSightStorage:
     ) -> dict[str, Any] | None:
         """Read cache respecting compliance isolation: commercial tenants NEVER read internal_mobile entries."""
         norm = normalize_url(raw_url)
-        ttl = self.cache_ttl_sec if max_age_sec is None else max(0, int(max_age_sec))
+        ttl = self.cache_ttl_sec if max_age_sec is None else int(max_age_sec)
+        if ttl <= 0:
+            return None
         now = time.time()
         scopes = ("internal", "commercial") if str(tenant_type).lower() == "internal" else ("commercial",)
         with self._connect() as conn:
@@ -112,7 +114,7 @@ class TrueSightStorage:
                     continue
                 if scope == "commercial" and "internal_mobile" in str(row[6] or "").lower():
                     continue
-                if ttl > 0 and (now - float(row[8])) > ttl:
+                if (now - float(row[8])) > ttl:
                     continue
                 return {
                     "norm_url": row[0],
@@ -157,13 +159,26 @@ class TrueSightStorage:
             conn.commit()
         return digest
 
-    def list_recent_cache(self, limit: int = 25) -> list[dict[str, Any]]:
+    def list_recent_cache(
+        self, limit: int = 25, tenant_type: str = "commercial"
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(int(limit), 100))
+        is_internal = str(tenant_type).lower() == "internal"
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT norm_url, title, LENGTH(content), layer_used, exit_pool, fetched_at "
-                "FROM shared_cache ORDER BY fetched_at DESC LIMIT ?",
-                (max(1, min(int(limit), 100)),),
-            ).fetchall()
+            if is_internal:
+                rows = conn.execute(
+                    "SELECT norm_url, title, LENGTH(content), layer_used, exit_pool, fetched_at "
+                    "FROM shared_cache ORDER BY fetched_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT norm_url, title, LENGTH(content), layer_used, exit_pool, fetched_at "
+                    "FROM shared_cache WHERE cache_scope='commercial' "
+                    "AND LOWER(COALESCE(exit_pool,'')) NOT LIKE '%internal_mobile%' "
+                    "ORDER BY fetched_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
         return [
             {
                 "url": r[0],
@@ -182,9 +197,17 @@ class TrueSightStorage:
             conn.commit()
             return int(cur.rowcount or 0)
 
-    def cache_count(self) -> int:
+    def cache_count(self, tenant_type: str = "internal") -> int:
+        is_internal = str(tenant_type).lower() == "internal"
         with self._connect() as conn:
-            return int(conn.execute("SELECT COUNT(*) FROM shared_cache").fetchone()[0])
+            if is_internal:
+                return int(conn.execute("SELECT COUNT(*) FROM shared_cache").fetchone()[0])
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM shared_cache WHERE cache_scope='commercial' "
+                    "AND LOWER(COALESCE(exit_pool,'')) NOT LIKE '%internal_mobile%'"
+                ).fetchone()[0]
+            )
 
     def record_usage(
         self,
@@ -211,17 +234,29 @@ class TrueSightStorage:
             )
             conn.commit()
 
-    def usage_by_key(self, window_sec: int = 86400) -> list[dict[str, Any]]:
+    def usage_by_key(
+        self, window_sec: int = 86400, key_id: str | None = None
+    ) -> list[dict[str, Any]]:
         cutoff = time.time() - window_sec
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT key_id, tenant_type, COUNT(*), "
-                "SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
-                "SUM(cache_hit), SUM(ok), AVG(latency_ms), SUM(chars) "
-                "FROM usage_meter WHERE ts >= ? GROUP BY key_id, tenant_type ORDER BY COUNT(*) DESC",
-                (cutoff,),
-            ).fetchall()
+            if key_id is not None:
+                rows = conn.execute(
+                    "SELECT key_id, tenant_type, COUNT(*), "
+                    "SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
+                    "SUM(cache_hit), SUM(ok), AVG(latency_ms), SUM(chars) "
+                    "FROM usage_meter WHERE ts >= ? AND key_id = ? GROUP BY key_id, tenant_type",
+                    (cutoff, key_id),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT key_id, tenant_type, COUNT(*), "
+                    "SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
+                    "SUM(cache_hit), SUM(ok), AVG(latency_ms), SUM(chars) "
+                    "FROM usage_meter WHERE ts >= ? GROUP BY key_id, tenant_type ORDER BY COUNT(*) DESC",
+                    (cutoff,),
+                ).fetchall()
         return [
             {
                 "key_id": str(r[0] or "unknown"),
@@ -237,20 +272,35 @@ class TrueSightStorage:
             for r in rows
         ]
 
-    def usage_summary(self, window_sec: int = 86400) -> dict[str, Any]:
+    def usage_summary(
+        self, window_sec: int = 86400, key_id: str | None = None
+    ) -> dict[str, Any]:
         cutoff = time.time() - window_sec
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*), SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
-                "SUM(cache_hit), AVG(CASE WHEN tool='web_search' THEN latency_ms END) "
-                "FROM usage_meter WHERE ts >= ?",
-                (cutoff,),
-            ).fetchone()
-            by_layer = conn.execute(
-                "SELECT layer, COUNT(*) FROM usage_meter WHERE ts >= ? AND layer != '' GROUP BY layer",
-                (cutoff,),
-            ).fetchall()
+            if key_id is not None:
+                row = conn.execute(
+                    "SELECT COUNT(*), SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
+                    "SUM(cache_hit), AVG(CASE WHEN tool='web_search' THEN latency_ms END) "
+                    "FROM usage_meter WHERE ts >= ? AND key_id = ?",
+                    (cutoff, key_id),
+                ).fetchone()
+                by_layer = conn.execute(
+                    "SELECT layer, COUNT(*) FROM usage_meter WHERE ts >= ? AND key_id = ? AND layer != '' GROUP BY layer",
+                    (cutoff, key_id),
+                ).fetchall()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*), SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
+                    "SUM(cache_hit), AVG(CASE WHEN tool='web_search' THEN latency_ms END) "
+                    "FROM usage_meter WHERE ts >= ?",
+                    (cutoff,),
+                ).fetchone()
+                by_layer = conn.execute(
+                    "SELECT layer, COUNT(*) FROM usage_meter WHERE ts >= ? AND layer != '' GROUP BY layer",
+                    (cutoff,),
+                ).fetchall()
         return {
             "window_hours": round(window_sec / 3600, 1),
             "total_calls": int(row[0] or 0),
@@ -259,5 +309,5 @@ class TrueSightStorage:
             "cache_hits": int(row[3] or 0),
             "avg_search_ms": round(float(row[4] or 0.0), 1),
             "by_layer": {str(k): int(v) for k, v in by_layer},
-            "by_key": self.usage_by_key(window_sec),
+            "by_key": self.usage_by_key(window_sec, key_id=key_id),
         }

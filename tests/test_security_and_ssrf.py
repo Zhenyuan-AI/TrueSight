@@ -62,6 +62,9 @@ class TestSecurityAndHygiene(unittest.TestCase):
             self.assertFalse(comm.allow_internal_mobile_pool)
 
             self.assertIsNone(authenticate_bearer("Bearer wrong", cfg))
+            # Bare token without Bearer prefix must be rejected
+            self.assertIsNone(authenticate_bearer("master_secret_token", cfg))
+            self.assertIsNone(authenticate_bearer("comm_secret_token", cfg))
 
     def test_l1_l2_l3_block_302_redirect_to_private_ips_before_request(self) -> None:
         """Public URL returning 302 -> 127.0.0.1 / 169.254.169.254 / 100.64.x.x must be blocked before hitting target."""
