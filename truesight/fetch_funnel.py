@@ -284,7 +284,7 @@ class FetchFunnel:
         """Zero-network shared cache read for multi-agent deduplication."""
         t0 = time.perf_counter()
         cap = max(500, min(int(max_chars or 12000), 40000))
-        hit = self.storage.get_cached(url, max_age_sec=max_age_sec)
+        hit = self.storage.get_cached(url, max_age_sec=max_age_sec, tenant_type=caller.tenant_type)
         latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         if not hit:
             self.storage.record_usage(
@@ -333,7 +333,7 @@ class FetchFunnel:
         t0 = time.perf_counter()
 
         if not bypass_cache and not is_private and not screenshot and tier_mode in ("auto", "l1"):
-            hit = self.storage.get_cached(raw_url)
+            hit = self.storage.get_cached(raw_url, tenant_type=caller.tenant_type)
             if hit:
                 latency_ms = round((time.perf_counter() - t0) * 1000, 1)
                 self.storage.record_usage(

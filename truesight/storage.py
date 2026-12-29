@@ -12,13 +12,13 @@ from typing import Any
 TRACKING_PARAMS = frozenset(
     {
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-        "spm", "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source",
+        "spm", "fbclid", "gclid", "mc_cid", "mc_eid",
     }
 )
 
 
 def normalize_url(raw_url: str) -> str:
-    """Canonicalize URL by stripping fragments and tracking query parameters for high cache hit rates."""
+    """Canonicalize URL by stripping fragments and pure ad-tracking params while preserving business params."""
     u = urllib.parse.urlsplit(str(raw_url or "").strip())
     scheme = u.scheme.lower()
     netloc = u.netloc.lower()
@@ -26,14 +26,12 @@ def normalize_url(raw_url: str) -> str:
         netloc = netloc.rsplit(":", 1)[0]
     q_pairs = [
         (k, v)
-        for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=False)
+        for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True)
         if k.lower() not in TRACKING_PARAMS
     ]
     q_pairs.sort()
     query = urllib.parse.urlencode(q_pairs)
-    path = u.path or "/"
-    if path != "/" and path.endswith("/"):
-        path = path.rstrip("/")
+    path = u.path if u.path else "/"
     return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
 
 
@@ -64,10 +62,14 @@ class TrueSightStorage:
         with self._connect() as conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS shared_cache ("
-                "url_hash TEXT PRIMARY KEY, norm_url TEXT, final_url TEXT, title TEXT, "
+                "url_hash TEXT PRIMARY KEY, cache_scope TEXT NOT NULL DEFAULT 'commercial', "
+                "norm_url TEXT, final_url TEXT, title TEXT, "
                 "content TEXT, content_sha256 TEXT, layer_used TEXT, exit_pool TEXT, "
                 "extractor TEXT, fetched_at REAL)"
             )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(shared_cache)").fetchall()}
+            if "cache_scope" not in cols:
+                conn.execute("ALTER TABLE shared_cache ADD COLUMN cache_scope TEXT NOT NULL DEFAULT 'commercial'")
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS usage_meter ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, key_id TEXT, tenant_type TEXT, "
@@ -75,34 +77,56 @@ class TrueSightStorage:
                 "latency_ms REAL, chars INTEGER)"
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_meter(ts)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_key_ts ON usage_meter(key_id, ts)")
             conn.commit()
 
-    def get_cached(self, raw_url: str, max_age_sec: int | None = None) -> dict[str, Any] | None:
+    @staticmethod
+    def _scope_for_exit_pool(exit_pool: str) -> str:
+        ep = str(exit_pool or "").lower()
+        return "internal" if "internal_mobile" in ep else "commercial"
+
+    @staticmethod
+    def _cache_key(norm_url: str, cache_scope: str) -> str:
+        return hashlib.sha256(f"{cache_scope}:{norm_url}".encode("utf-8")).hexdigest()
+
+    def get_cached(
+        self,
+        raw_url: str,
+        max_age_sec: int | None = None,
+        tenant_type: str = "commercial",
+    ) -> dict[str, Any] | None:
+        """Read cache respecting compliance isolation: commercial tenants NEVER read internal_mobile entries."""
         norm = normalize_url(raw_url)
-        uhash = hashlib.sha256(norm.encode("utf-8")).hexdigest()
         ttl = self.cache_ttl_sec if max_age_sec is None else max(0, int(max_age_sec))
         now = time.time()
+        scopes = ("internal", "commercial") if str(tenant_type).lower() == "internal" else ("commercial",)
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT norm_url, final_url, title, content, content_sha256, layer_used, "
-                "exit_pool, extractor, fetched_at FROM shared_cache WHERE url_hash=?",
-                (uhash,),
-            ).fetchone()
-        if not row:
-            return None
-        if ttl > 0 and (now - float(row[8])) > ttl:
-            return None
-        return {
-            "norm_url": row[0],
-            "final_url": row[1],
-            "title": row[2],
-            "content": row[3],
-            "content_sha256": row[4],
-            "layer_used": row[5],
-            "exit_pool": row[6],
-            "extractor": row[7],
-            "fetched_at": float(row[8]),
-        }
+            for scope in scopes:
+                uhash = self._cache_key(norm, scope)
+                row = conn.execute(
+                    "SELECT norm_url, final_url, title, content, content_sha256, layer_used, "
+                    "exit_pool, extractor, fetched_at, cache_scope FROM shared_cache WHERE url_hash=?",
+                    (uhash,),
+                ).fetchone()
+                if not row:
+                    continue
+                if scope == "commercial" and "internal_mobile" in str(row[6] or "").lower():
+                    continue
+                if ttl > 0 and (now - float(row[8])) > ttl:
+                    continue
+                return {
+                    "norm_url": row[0],
+                    "final_url": row[1],
+                    "title": row[2],
+                    "content": row[3],
+                    "content_sha256": row[4],
+                    "layer_used": row[5],
+                    "exit_pool": row[6],
+                    "extractor": row[7],
+                    "fetched_at": float(row[8]),
+                    "cache_scope": row[9],
+                }
+        return None
 
     def put_cached(
         self,
@@ -115,19 +139,20 @@ class TrueSightStorage:
         extractor: str,
         is_private: bool = False,
     ) -> str:
-        """Persist public fetch result into shared cache. Private/authenticated pages are never cached."""
+        """Persist public fetch result into scope-isolated shared cache. Private pages are never cached."""
         digest = content_sha256(content)
         if is_private or not content.strip():
             return digest
         norm = normalize_url(raw_url)
-        uhash = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        scope = self._scope_for_exit_pool(exit_pool)
+        uhash = self._cache_key(norm, scope)
         with self._connect() as conn:
             conn.execute(
                 "REPLACE INTO shared_cache "
-                "(url_hash, norm_url, final_url, title, content, content_sha256, "
+                "(url_hash, cache_scope, norm_url, final_url, title, content, content_sha256, "
                 "layer_used, exit_pool, extractor, fetched_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (uhash, norm, final_url, title, content, digest, layer_used, exit_pool, extractor, time.time()),
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (uhash, scope, norm, final_url, title, content, digest, layer_used, exit_pool, extractor, time.time()),
             )
             conn.commit()
         return digest
@@ -186,6 +211,32 @@ class TrueSightStorage:
             )
             conn.commit()
 
+    def usage_by_key(self, window_sec: int = 86400) -> list[dict[str, Any]]:
+        cutoff = time.time() - window_sec
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT key_id, tenant_type, COUNT(*), "
+                "SUM(CASE WHEN tool='web_search' THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN tool IN ('web_fetch','browser_render','fetch_cached') THEN 1 ELSE 0 END), "
+                "SUM(cache_hit), SUM(ok), AVG(latency_ms), SUM(chars) "
+                "FROM usage_meter WHERE ts >= ? GROUP BY key_id, tenant_type ORDER BY COUNT(*) DESC",
+                (cutoff,),
+            ).fetchall()
+        return [
+            {
+                "key_id": str(r[0] or "unknown"),
+                "tenant_type": str(r[1] or "commercial"),
+                "total_calls": int(r[2] or 0),
+                "search_calls": int(r[3] or 0),
+                "fetch_calls": int(r[4] or 0),
+                "cache_hits": int(r[5] or 0),
+                "ok_calls": int(r[6] or 0),
+                "avg_latency_ms": round(float(r[7] or 0.0), 1),
+                "total_chars": int(r[8] or 0),
+            }
+            for r in rows
+        ]
+
     def usage_summary(self, window_sec: int = 86400) -> dict[str, Any]:
         cutoff = time.time() - window_sec
         with self._connect() as conn:
@@ -208,4 +259,5 @@ class TrueSightStorage:
             "cache_hits": int(row[3] or 0),
             "avg_search_ms": round(float(row[4] or 0.0), 1),
             "by_layer": {str(k): int(v) for k, v in by_layer},
+            "by_key": self.usage_by_key(window_sec),
         }

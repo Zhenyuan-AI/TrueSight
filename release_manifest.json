@@ -6,16 +6,18 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.0.1",
-  "tag": "v1.0.1",
+  "version": "1.0.2",
+  "tag": "v1.0.2",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Fix high-severity L2/L3 SSRF redirect gap: enforce pre-flight redirect chain validation before L2/L3 browser dispatch, add L2 final_url/redirect_chain validation, and install Playwright page.route pre-request SSRF guard for L3 navigation and subresources.",
+  "changelog": "Fix 3 cache_perf & compliance bugs: (1) prevent URL over-normalization collisions by preserving source/ref business params, blank query values, and trailing slashes; (2) isolate shared_cache by compliance scope so commercial tenants can never hit internal_mobile entries; (3) add per-key_id 24h usage metering aggregation (usage_by_key / stats.by_key).",
   "fixed_issues": [
-    "SSRF-L2-L3-PRE-REQUEST-REDIRECT-GUARD"
+    "URL-NORMALIZATION-COLLISION",
+    "MULTI-TENANT-CACHE-COMPLIANCE-ISOLATION",
+    "PER-KEY-USAGE-METERING"
   ],
   "artifact": {
-    "filename": "truesight-v1.0.1.tar.gz",
+    "filename": "truesight-v1.0.2.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {
