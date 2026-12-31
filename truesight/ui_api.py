@@ -132,10 +132,22 @@ def handle_console_get(
             return 404, "text/plain; charset=utf-8", b"app.html not found"
         return 200, "text/html; charset=utf-8", app_page.read_bytes()
     if clean == "/manifest.webmanifest":
-        mf = web_dir / "manifest.webmanifest"
-        if not mf.is_file():
-            return 404, "text/plain; charset=utf-8", b"manifest not found"
-        return 200, "application/manifest+json; charset=utf-8", mf.read_bytes()
+        for fname in ("manifest.json", "manifest.webmanifest"):
+            mf = web_dir / fname
+            if mf.is_file():
+                return 200, "application/manifest+json; charset=utf-8", mf.read_bytes()
+        fallback = json.dumps(
+            {
+                "name": "TrueSight · 真瞳之眼",
+                "short_name": "真瞳之眼",
+                "start_url": "/app",
+                "display": "standalone",
+                "background_color": "#C8401F",
+                "theme_color": "#C8401F",
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return 200, "application/manifest+json; charset=utf-8", fallback
     if clean == "/api/verticals":
         if caller is None:
             return 401, "application/json; charset=utf-8", b'{"ok":false,"error":"unauthorized"}'

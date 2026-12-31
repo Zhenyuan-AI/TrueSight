@@ -6,17 +6,16 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.2.2",
-  "tag": "v1.2.2",
+  "version": "1.2.3",
+  "tag": "v1.2.3",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Fix 2 P1 security defects (TK-7FE1C2): (1) revoke all user_sessions on user disable/downgrade/password change and join live users table during session authentication; (2) evict existing shared_cache rows when put_cached(is_private=True), block URLs with sensitive query params/userinfo from entering shared_cache, and hide cross-tenant recent_cache from commercial /api/status.",
+  "changelog": "Fix mirror compatibility defect (TK-2DD17D): store PWA manifest as truesight/web/manifest.json (universally allowed by text mirrors) with inline JSON fallback while keeping /manifest.webmanifest HTTP route intact.",
   "fixed_issues": [
-    "USER-SESSION-REVOCATION-ON-DISABLE-DOWNGRADE",
-    "PRIVATE-CACHE-EVICTION-AND-SENSITIVE-URL-FILTER"
+    "PWA-MANIFEST-JSON-MIRROR-COMPAT"
   ],
   "artifact": {
-    "filename": "truesight-v1.2.2.tar.gz",
+    "filename": "truesight-v1.2.3.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {
