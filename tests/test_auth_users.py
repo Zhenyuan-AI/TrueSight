@@ -43,6 +43,28 @@ class TestUserAuthStore(unittest.TestCase):
             self.assertEqual(caller.tenant_type, "commercial")
             self.assertFalse(caller.allow_internal_mobile_pool)
 
+    def test_disable_downgrade_and_password_change_revoke_old_sessions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = UserAuthStore(Path(td) / "ts.db")
+            store.set_user("ops", "InitialPass!2026", tenant_type="internal", role="admin")
+            tok1 = store.login("ops", "InitialPass!2026")["session_token"]
+            self.assertIsNotNone(store.authenticate_session(tok1))
+
+            # Downgrading internal/admin -> commercial/client must immediately revoke tok1
+            store.set_user("ops", "InitialPass!2026", tenant_type="commercial", role="client")
+            self.assertIsNone(store.authenticate_session(tok1))
+
+            tok2 = store.login("ops", "InitialPass!2026")["session_token"]
+            c2 = store.authenticate_session(tok2)
+            self.assertIsNotNone(c2)
+            self.assertEqual(c2.tenant_type, "commercial")
+            self.assertFalse(c2.allow_internal_mobile_pool)
+
+            # Disabling user must immediately revoke tok2
+            store.set_user("ops", "InitialPass!2026", tenant_type="commercial", role="client", enabled=False)
+            self.assertIsNone(store.authenticate_session(tok2))
+            self.assertFalse(store.login("ops", "InitialPass!2026")["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

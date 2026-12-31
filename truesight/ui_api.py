@@ -106,9 +106,8 @@ def build_status_payload(
         if include_details:
             payload["peers"] = peers
     if include_details:
-        payload["recent_cache"] = storage.list_recent_cache(
-            25, tenant_type="internal" if is_internal else "commercial"
-        )
+        # Commercial callers must not see shared recent_cache URLs from other tenants
+        payload["recent_cache"] = storage.list_recent_cache(25, tenant_type="internal") if is_internal else []
     return payload
 
 

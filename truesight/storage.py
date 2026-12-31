@@ -16,6 +16,28 @@ TRACKING_PARAMS = frozenset(
     }
 )
 
+SENSITIVE_PARAM_EXACT = frozenset(
+    {
+        "auth", "key", "pwd", "sig", "sid", "jwt", "bearer", "code",
+        "cookie", "session", "session_id", "credential", "credentials",
+    }
+)
+SENSITIVE_PARAM_SUBSTRINGS = (
+    "token", "secret", "signature", "password", "passwd", "apikey", "api_key",
+)
+
+
+def has_sensitive_url_parts(raw_url: str) -> bool:
+    """Detect userinfo credentials or auth/signature query params that must never enter shared cache."""
+    u = urllib.parse.urlsplit(str(raw_url or "").strip())
+    if u.username or u.password:
+        return True
+    for k, _ in urllib.parse.parse_qsl(u.query, keep_blank_values=True):
+        kl = k.strip().lower()
+        if kl in SENSITIVE_PARAM_EXACT or any(sub in kl for sub in SENSITIVE_PARAM_SUBSTRINGS):
+            return True
+    return False
+
 
 def normalize_url(raw_url: str) -> str:
     """Canonicalize URL by stripping fragments and pure ad-tracking params while preserving business params."""
@@ -96,6 +118,8 @@ class TrueSightStorage:
         tenant_type: str = "commercial",
     ) -> dict[str, Any] | None:
         """Read cache respecting compliance isolation: commercial tenants NEVER read internal_mobile entries."""
+        if has_sensitive_url_parts(raw_url):
+            return None
         norm = normalize_url(raw_url)
         ttl = self.cache_ttl_sec if max_age_sec is None else int(max_age_sec)
         if ttl <= 0:
@@ -141,11 +165,16 @@ class TrueSightStorage:
         extractor: str,
         is_private: bool = False,
     ) -> str:
-        """Persist public fetch result into scope-isolated shared cache. Private pages are never cached."""
+        """Persist public fetch result into scope-isolated shared cache. Private/sensitive pages are never cached and evict prior entries."""
         digest = content_sha256(content)
-        if is_private or not content.strip():
-            return digest
         norm = normalize_url(raw_url)
+        sensitive = is_private or has_sensitive_url_parts(raw_url) or has_sensitive_url_parts(final_url)
+        if sensitive:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM shared_cache WHERE norm_url=?", (norm,))
+            return digest
+        if not content.strip():
+            return digest
         scope = self._scope_for_exit_pool(exit_pool)
         uhash = self._cache_key(norm, scope)
         with self._connect() as conn:

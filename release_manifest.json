@@ -6,16 +6,17 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.2.1",
-  "tag": "v1.2.1",
+  "version": "1.2.2",
+  "tag": "v1.2.2",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Add PBKDF2-HMAC-SHA256 username/password login with HttpOnly session cookie & Bearer session support (/api/auth/login, /api/auth/logout) for both /app PWA and / developer console.",
+  "changelog": "Fix 2 P1 security defects (TK-7FE1C2): (1) revoke all user_sessions on user disable/downgrade/password change and join live users table during session authentication; (2) evict existing shared_cache rows when put_cached(is_private=True), block URLs with sensitive query params/userinfo from entering shared_cache, and hide cross-tenant recent_cache from commercial /api/status.",
   "fixed_issues": [
-    "HUMAN-USERNAME-PASSWORD-LOGIN"
+    "USER-SESSION-REVOCATION-ON-DISABLE-DOWNGRADE",
+    "PRIVATE-CACHE-EVICTION-AND-SENSITIVE-URL-FILTER"
   ],
   "artifact": {
-    "filename": "truesight-v1.2.1.tar.gz",
+    "filename": "truesight-v1.2.2.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {

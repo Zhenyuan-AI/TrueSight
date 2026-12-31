@@ -122,6 +122,31 @@ class TestRoutingAndStorage(unittest.TestCase):
             st_zero = TrueSightStorage(Path(td) / "ts.db", cache_ttl_sec=0)
             self.assertIsNone(st_zero.get_cached(url, tenant_type="commercial"))
 
+    def test_private_evicts_existing_cache_and_sensitive_urls_never_cached(self) -> None:
+        from truesight.storage import has_sensitive_url_parts
+
+        with tempfile.TemporaryDirectory() as td:
+            st = TrueSightStorage(Path(td) / "ts.db", cache_ttl_sec=3600)
+            u = "https://example.com/doc/42"
+            st.put_cached(u, u, "Public", "Public content", "L1", POOL_DATACENTER, "trafilatura", is_private=False)
+            self.assertIsNotNone(st.get_cached(u, tenant_type="commercial"))
+
+            # Marking same URL private must evict prior shared cache entry
+            st.put_cached(u, u, "Private", "Secret content", "L1", POOL_DATACENTER, "trafilatura", is_private=True)
+            self.assertIsNone(st.get_cached(u, tenant_type="commercial"))
+            self.assertIsNone(st.get_cached(u, tenant_type="internal"))
+
+            # Sensitive query params & userinfo must never enter shared cache
+            for bad_url in (
+                "https://example.com/file?token=secret123",
+                "https://example.com/file?X-Amz-Signature=deadbeef",
+                "https://user:pass@example.com/private",
+            ):
+                self.assertTrue(has_sensitive_url_parts(bad_url))
+                st.put_cached(bad_url, bad_url, "T", "Body", "L1", POOL_DATACENTER, "trafilatura", is_private=False)
+                self.assertIsNone(st.get_cached(bad_url, tenant_type="commercial"))
+                self.assertIsNone(st.get_cached(bad_url, tenant_type="internal"))
+
     def test_commercial_tenant_cannot_use_internal_mobile_pool(self) -> None:
         cfg = TrueSightConfig(internal_mobile_proxy="http://127.0.0.1:1056")
         router = ExitPoolRouter(cfg)

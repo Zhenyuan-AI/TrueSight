@@ -90,6 +90,8 @@ class UserAuthStore:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (uname, phash, salt, ttype, rval, 1 if enabled else 0, time.time()),
             )
+            # Revoke all existing sessions whenever password, role, tenant, or enabled status changes
+            conn.execute("DELETE FROM user_sessions WHERE username=?", (uname,))
         return {"username": uname, "tenant_type": ttype, "role": rval, "enabled": enabled}
 
     def login(self, username: str, password: str) -> dict[str, Any]:
@@ -134,10 +136,14 @@ class UserAuthStore:
         now = time.time()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT username, tenant_type, role, expires_at FROM user_sessions WHERE token_hash=?",
+                "SELECT s.username, u.tenant_type, u.role, s.expires_at, u.enabled, s.tenant_type, s.role "
+                "FROM user_sessions s JOIN users u ON u.username = s.username "
+                "WHERE s.token_hash=?",
                 (tok_hash,),
             ).fetchone()
-        if not row or float(row[3]) < now:
+        if not row or not int(row[4]) or float(row[3]) < now:
+            return None
+        if str(row[1]) != str(row[5]) or str(row[2]) != str(row[6]):
             return None
         return CallerIdentity(
             key_id=f"user:{row[0]}",
