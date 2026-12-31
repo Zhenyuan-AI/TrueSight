@@ -6,18 +6,16 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.2.0",
-  "tag": "v1.2.0",
+  "version": "1.2.1",
+  "tag": "v1.2.1",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "v1.2.0 Vertical Ecosystem + Zero-LLM Structured Extraction + Mobile PWA: (1) add vertical_search & list_verticals covering media_viral, geo_monitor, ecommerce_select, and ai_intel with platform tagging and noise-farm filtering; (2) add Firecrawl-aligned extract_structured (OpenGraph, JSON-LD, tables, custom CSS/regex schema at zero LLM cost); (3) launch standalone ad-free human mobile PWA at /app + /manifest.webmanifest.",
+  "changelog": "Add PBKDF2-HMAC-SHA256 username/password login with HttpOnly session cookie & Bearer session support (/api/auth/login, /api/auth/logout) for both /app PWA and / developer console.",
   "fixed_issues": [
-    "VERTICAL-ECOSYSTEM-CHANNELS",
-    "ZERO-LLM-STRUCTURED-EXTRACTION",
-    "HUMAN-MOBILE-PWA-APP"
+    "HUMAN-USERNAME-PASSWORD-LOGIN"
   ],
   "artifact": {
-    "filename": "truesight-v1.2.0.tar.gz",
+    "filename": "truesight-v1.2.1.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {

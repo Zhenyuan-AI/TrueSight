@@ -143,10 +143,20 @@
   <div class="auth-box">
     <div class="brand" style="margin-bottom:14px;">
       <div class="logo">瞳</div>
-      <div><h1>TrueSight · 真瞳之眼</h1><small>请输入访问令牌解锁控制台</small></div>
+      <div><h1>TrueSight · 真瞳之眼</h1><small>账号密码登录（或切换开发者 Token）</small></div>
     </div>
-    <input id="tokenInput" type="password" placeholder="粘贴 Bearer Token..." style="width:100%;margin-bottom:12px;" />
-    <button id="loginBtn" class="primary" style="width:100%;">解锁进入</button>
+    <div id="pwdPane">
+      <input id="userInput" type="text" autocomplete="username" placeholder="账号" style="width:100%;margin-bottom:10px;" />
+      <input id="pwdInput" type="password" autocomplete="current-password" placeholder="密码" style="width:100%;margin-bottom:12px;" />
+      <button id="pwdLoginBtn" class="primary" style="width:100%;">登录进入</button>
+    </div>
+    <div id="tokPane" class="hidden">
+      <input id="tokenInput" type="password" placeholder="粘贴 Bearer Token..." style="width:100%;margin-bottom:12px;" />
+      <button id="loginBtn" class="primary" style="width:100%;">Token 解锁</button>
+    </div>
+    <div style="text-align:center;margin-top:10px;">
+      <a href="#" id="switchAuthLink" style="font-size:12px;color:var(--muted);text-decoration:none;">使用开发者 Token 登录</a>
+    </div>
     <div id="authErr" class="err-msg"></div>
   </div>
 </div>
@@ -287,18 +297,50 @@ const getToken = () => localStorage.getItem(LS_KEY) || "";
 const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 async function api(path, opts = {}) {
-  const headers = Object.assign({ "Authorization": "Bearer " + getToken() }, opts.headers || {});
+  const tok = getToken();
+  const headers = Object.assign({}, opts.headers || {});
+  if (tok) headers["Authorization"] = "Bearer " + tok;
   if (opts.body) headers["Content-Type"] = "application/json";
-  const r = await fetch(path, Object.assign({}, opts, { headers }));
-  if (r.status === 401) { showAuth("令牌无效或已过期，请重新输入"); throw new Error("unauthorized"); }
+  const r = await fetch(path, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+  if (r.status === 401) { showAuth("请先登录账号"); throw new Error("unauthorized"); }
   return r.json();
 }
 function showAuth(msg = "") {
   document.getElementById("authErr").textContent = msg;
   document.getElementById("authModal").classList.remove("hidden");
-  setTimeout(() => document.getElementById("tokenInput").focus(), 50);
+  setTimeout(() => document.getElementById("userInput").focus(), 50);
 }
-function logout() { localStorage.removeItem(LS_KEY); showAuth(""); }
+async function logout() {
+  try { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); } catch (e) {}
+  localStorage.removeItem(LS_KEY);
+  showAuth("");
+}
+document.getElementById("switchAuthLink").onclick = e => {
+  e.preventDefault();
+  const pp = document.getElementById("pwdPane");
+  const tp = document.getElementById("tokPane");
+  const toTok = !pp.classList.contains("hidden");
+  pp.classList.toggle("hidden", toTok);
+  tp.classList.toggle("hidden", !toTok);
+  e.target.textContent = toTok ? "返回账号密码登录" : "使用开发者 Token 登录";
+};
+document.getElementById("pwdLoginBtn").onclick = async () => {
+  const u = document.getElementById("userInput").value.trim();
+  const p = document.getElementById("pwdInput").value;
+  if (!u || !p) { document.getElementById("authErr").textContent = "请输入账号和密码"; return; }
+  const r = await fetch("/api/auth/login", {
+    method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: u, password: p }),
+  });
+  const d = await r.json();
+  if (!r.ok || !d.ok) { document.getElementById("authErr").textContent = d.error || "账号或密码错误"; return; }
+  if (d.session_token) localStorage.setItem(LS_KEY, d.session_token);
+  await loadStatus();
+  document.getElementById("authModal").classList.add("hidden");
+  document.getElementById("pwdInput").value = "";
+};
+document.getElementById("pwdInput").addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("pwdLoginBtn").click(); });
 document.getElementById("loginBtn").onclick = async () => {
   const v = document.getElementById("tokenInput").value.trim();
   if (!v) return;
@@ -439,7 +481,7 @@ document.getElementById("urlInput").addEventListener("keydown", e => { if (e.key
 document.addEventListener("keydown", e => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); switchTab("search"); document.getElementById("qInput").focus(); }
 });
-if (!getToken()) { showAuth(); } else { loadStatus().catch(() => {}); }
+loadStatus().catch(() => {});
 </script>
 </body>
 </html>

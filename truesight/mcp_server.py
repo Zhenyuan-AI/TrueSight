@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from truesight import __version__
+from truesight.auth_users import UserAuthStore
 from truesight.config import TrueSightConfig
 from truesight.extract_ops import run_extract_structured
 from truesight.fetch_funnel import FetchFunnel
@@ -168,6 +170,7 @@ class TrueSightApp:
         self.cfg = cfg
         self.web_dir = web_dir or (Path(__file__).resolve().parent / "web")
         self.storage = TrueSightStorage(cfg.cache_db, cache_ttl_sec=cfg.cache_ttl_sec)
+        self.user_auth = UserAuthStore(cfg.cache_db)
         self.router = ExitPoolRouter(cfg)
         self.search = SearchEngine(cfg, self.storage)
         self.funnel = FetchFunnel(cfg, self.router, self.storage)
@@ -267,16 +270,44 @@ def make_handler(app: TrueSightApp) -> type[BaseHTTPRequestHandler]:
         def log_message(self, fmt: str, *args: Any) -> None:
             pass
 
-        def _send_json(self, code: int, obj: Any) -> None:
+        def _send_json(
+            self, code: int, obj: Any, extra_headers: list[tuple[str, str]] | None = None
+        ) -> None:
             raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            for hk, hv in extra_headers or []:
+                self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(raw)
 
+        def _cookie_session_token(self) -> str:
+            raw_cookie = str(self.headers.get("Cookie") or "")
+            if not raw_cookie:
+                return ""
+            jar = SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+            except Exception:
+                return ""
+            morsel = jar.get("truesight_session")
+            return str(morsel.value).strip() if morsel else ""
+
         def _caller(self):
-            return authenticate_bearer(str(self.headers.get("Authorization") or ""), app.cfg)
+            auth_h = str(self.headers.get("Authorization") or "")
+            caller = authenticate_bearer(auth_h, app.cfg)
+            if caller is not None:
+                return caller
+            if auth_h.strip().lower().startswith("bearer "):
+                cand = auth_h.strip()[7:].strip()
+                caller = app.user_auth.authenticate_session(cand)
+                if caller is not None:
+                    return caller
+            cookie_tok = self._cookie_session_token()
+            if cookie_tok:
+                return app.user_auth.authenticate_session(cookie_tok)
+            return None
 
         def do_GET(self) -> None:
             clean = self.path.split("?", 1)[0].rstrip("/") or "/"
@@ -298,10 +329,6 @@ def make_handler(app: TrueSightApp) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             clean = self.path.split("?", 1)[0].rstrip("/")
-            caller = self._caller()
-            if caller is None:
-                self._send_json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "unauthorized"})
-                return
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(min(length, 2 * 1024 * 1024))
             try:
@@ -311,6 +338,30 @@ def make_handler(app: TrueSightApp) -> type[BaseHTTPRequestHandler]:
                     HTTPStatus.BAD_REQUEST,
                     {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
                 )
+                return
+
+            if clean == "/api/auth/login":
+                res = app.user_auth.login(req.get("username", ""), req.get("password", ""))
+                if not res.get("ok"):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, res)
+                    return
+                cookie = (
+                    f"truesight_session={res['session_token']}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800"
+                )
+                self._send_json(HTTPStatus.OK, res, extra_headers=[("Set-Cookie", cookie)])
+                return
+
+            if clean == "/api/auth/logout":
+                auth_h = str(self.headers.get("Authorization") or "").strip()
+                tok = auth_h[7:].strip() if auth_h.lower().startswith("bearer ") else self._cookie_session_token()
+                app.user_auth.logout(tok)
+                clear_cookie = "truesight_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+                self._send_json(HTTPStatus.OK, {"ok": True}, extra_headers=[("Set-Cookie", clear_cookie)])
+                return
+
+            caller = self._caller()
+            if caller is None:
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "unauthorized"})
                 return
 
             if clean.startswith("/api/"):
