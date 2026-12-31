@@ -79,6 +79,9 @@ class TestFunnelAndMcp(unittest.TestCase):
                 "browser_render",
                 "batch_fetch",
                 "site_map",
+                "vertical_search",
+                "list_verticals",
+                "extract_structured",
                 "search_mcp_status",
             },
         )

@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from truesight import __version__
+from truesight.extract_ops import run_extract_structured
 from truesight.fetch_funnel import FetchFunnel
 from truesight.firecrawl_ops import run_batch_fetch, run_site_map
 from truesight.routing import ExitPoolRouter
 from truesight.search_engine import SearchEngine
 from truesight.security import CallerIdentity
 from truesight.storage import TrueSightStorage
+from truesight.verticals import list_verticals, run_vertical_search
 
 
 def get_tailscale_status() -> tuple[str, str | None, list[dict[str, Any]]]:
@@ -125,6 +127,22 @@ def handle_console_get(
         if not index.is_file():
             return 404, "text/plain; charset=utf-8", b"index.html not found"
         return 200, "text/html; charset=utf-8", index.read_bytes()
+    if clean == "/app":
+        app_page = web_dir / "app.html"
+        if not app_page.is_file():
+            return 404, "text/plain; charset=utf-8", b"app.html not found"
+        return 200, "text/html; charset=utf-8", app_page.read_bytes()
+    if clean == "/manifest.webmanifest":
+        mf = web_dir / "manifest.webmanifest"
+        if not mf.is_file():
+            return 404, "text/plain; charset=utf-8", b"manifest not found"
+        return 200, "application/manifest+json; charset=utf-8", mf.read_bytes()
+    if clean == "/api/verticals":
+        if caller is None:
+            return 401, "application/json; charset=utf-8", b'{"ok":false,"error":"unauthorized"}'
+        return 200, "application/json; charset=utf-8", json.dumps(
+            {"ok": True, "verticals": list_verticals()}, ensure_ascii=False
+        ).encode("utf-8")
     if clean == "/api/status":
         if caller is None:
             return 401, "application/json; charset=utf-8", b'{"ok":false,"error":"unauthorized"}'
@@ -185,6 +203,27 @@ def handle_console_post(
             tier=body.get("tier", "auto"),
             concurrency=body.get("concurrency", 4),
             is_private=bool(body.get("private", False)),
+        )
+    if clean == "/api/vertical_search":
+        return 200, run_vertical_search(
+            search,
+            caller,
+            body.get("query", ""),
+            vertical=body.get("vertical", "media_viral"),
+            platforms=body.get("platforms"),
+            limit=body.get("limit", 12),
+            time_range=body.get("time_range", ""),
+            language=body.get("language", "auto"),
+        )
+    if clean == "/api/extract":
+        return 200, run_extract_structured(
+            funnel,
+            caller,
+            body.get("url", ""),
+            schema=body.get("schema"),
+            route=body.get("route", "auto"),
+            include_markdown=bool(body.get("include_markdown", False)),
+            max_chars=body.get("max_chars", 8000),
         )
     if clean == "/api/cache/clear":
         if not (caller.tenant_type == "internal" and caller.role == "admin"):

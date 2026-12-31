@@ -58,7 +58,15 @@ python -m unittest discover -s tests -v
 | `browser_render` | Explicit JS rendering (`l2` / `l3`) with optional base64 PNG screenshot |
 | `batch_fetch` | Concurrent multi-URL fetch (up to 20 URLs) through the 3-tier funnel |
 | `site_map` | Website URL discovery via `sitemap.xml` and homepage link extraction |
+| `vertical_search` | Platform-scoped vertical search (`media_viral`, `geo_monitor`, `ecommerce_select`, `ai_intel`) with noise-farm filtering |
+| `list_verticals` | List available vertical ecosystem channels and target platforms |
+| `extract_structured` | Zero-LLM structured JSON extraction (OpenGraph, JSON-LD, tables, custom CSS/regex schema) |
 | `search_mcp_status` | Live health, 3-tier readiness, exit pools, and 24h usage stats |
+
+## Dual-Face Web Experience
+
+- **Human Mobile PWA (`/app`)**: Ad-free, single-input vertical search & clean reader with installable web manifest (`/manifest.webmanifest`).
+- **Developer Console (`/`)**: Multi-tier fetch/render debugger, exit-pool telemetry, and shared cache manager.
 
 ## License
 

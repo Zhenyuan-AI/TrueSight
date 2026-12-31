@@ -6,19 +6,18 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.1.2",
-  "tag": "v1.1.2",
+  "version": "1.2.0",
+  "tag": "v1.2.0",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Security, funnel, and cache hardening: (1) restrict /api/cache/clear to internal+admin, isolate /health & commercial /api/status from internal pools/key_ids/recent_cache, enforce route compliance before cache lookup, and require strict Bearer prefix; (2) fail explicitly on unrendered JS shells instead of caching empty L1 results, validate tier strictly and match L1 cache layer, handle upstream search errors & post-clean fallback, report batch_fetch truncation/all-fail & site_map dual-fail/subdomains; (3) treat max_age_sec<=0 and CACHE_TTL_SEC<=0 as immediate cache expiry.",
+  "changelog": "v1.2.0 Vertical Ecosystem + Zero-LLM Structured Extraction + Mobile PWA: (1) add vertical_search & list_verticals covering media_viral, geo_monitor, ecommerce_select, and ai_intel with platform tagging and noise-farm filtering; (2) add Firecrawl-aligned extract_structured (OpenGraph, JSON-LD, tables, custom CSS/regex schema at zero LLM cost); (3) launch standalone ad-free human mobile PWA at /app + /manifest.webmanifest.",
   "fixed_issues": [
-    "MULTI-TENANT-STATUS-HEALTH-CACHE-CLEAR-ISOLATION",
-    "STRICT-BEARER-AND-PRE-CACHE-ROUTE-CHECK",
-    "FUNNEL-JS-SHELL-AND-TIER-VALIDATION",
-    "CACHE-ZERO-TTL-EXPIRY"
+    "VERTICAL-ECOSYSTEM-CHANNELS",
+    "ZERO-LLM-STRUCTURED-EXTRACTION",
+    "HUMAN-MOBILE-PWA-APP"
   ],
   "artifact": {
-    "filename": "truesight-v1.1.2.tar.gz",
+    "filename": "truesight-v1.2.0.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {

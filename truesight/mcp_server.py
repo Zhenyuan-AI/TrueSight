@@ -10,6 +10,7 @@ from typing import Any
 
 from truesight import __version__
 from truesight.config import TrueSightConfig
+from truesight.extract_ops import run_extract_structured
 from truesight.fetch_funnel import FetchFunnel
 from truesight.firecrawl_ops import run_batch_fetch, run_site_map
 from truesight.routing import ExitPoolRouter
@@ -22,6 +23,7 @@ from truesight.ui_api import (
     handle_console_get,
     handle_console_post,
 )
+from truesight.verticals import list_verticals, run_vertical_search
 
 TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
@@ -116,6 +118,42 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "vertical_search",
+        "description": "Search across curated vertical ecosystem channels (media_viral, geo_monitor, ecommerce_select, ai_intel) with platform tagging and noise-farm filtering.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query keywords"},
+                "vertical": {"type": "string", "description": "media_viral, geo_monitor, ecommerce_select, ai_intel, or all"},
+                "platforms": {"type": "array", "items": {"type": "string"}, "description": "Optional platform filter e.g. ['bilibili','zhihu','youtube']"},
+                "limit": {"type": "integer", "description": "Max results (1-20, default 12)"},
+                "time_range": {"type": "string", "description": "Optional time filter: day, week, month, year"},
+                "language": {"type": "string", "description": "Optional language code (default auto)"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "list_verticals",
+        "description": "List available vertical ecosystem channels and their target platforms.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "extract_structured",
+        "description": "Zero-LLM structured JSON extraction from a public URL (OpenGraph, JSON-LD, headings, links, tables, plus optional custom field schema).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Public http/https URL to extract"},
+                "schema": {"type": "object", "description": "Optional field schema mapping field names to {selector, attr, regex} or standard metadata names"},
+                "route": {"type": "string", "description": "auto, datacenter/direct, internal_mobile/exit_node, or commercial_res"},
+                "include_markdown": {"type": "boolean", "description": "Also include cleaned Markdown body (default false)"},
+                "max_chars": {"type": "integer", "description": "Max Markdown chars if included (default 8000)"},
+            },
+            "required": ["url"],
+        },
+    },
+    {
         "name": "search_mcp_status",
         "description": "Return TrueSight health, 3-tier engine readiness, exit pool status, and 24h usage stats.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -195,6 +233,29 @@ class TrueSightApp:
                 limit=args.get("limit", 50),
                 include_subdomains=bool(args.get("include_subdomains", False)),
                 route=args.get("route", "auto"),
+            )
+        if tname == "vertical_search":
+            return run_vertical_search(
+                self.search,
+                caller,
+                args.get("query", ""),
+                vertical=args.get("vertical", "media_viral"),
+                platforms=args.get("platforms"),
+                limit=args.get("limit", 12),
+                time_range=args.get("time_range", ""),
+                language=args.get("language", "auto"),
+            )
+        if tname == "list_verticals":
+            return {"ok": True, "verticals": list_verticals()}
+        if tname == "extract_structured":
+            return run_extract_structured(
+                self.funnel,
+                caller,
+                args.get("url", ""),
+                schema=args.get("schema"),
+                route=args.get("route", "auto"),
+                include_markdown=bool(args.get("include_markdown", False)),
+                max_chars=args.get("max_chars", 8000),
             )
         if tname == "search_mcp_status":
             return build_status_payload(self.search, self.funnel, self.router, self.storage, caller=caller)

@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#C8401F" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<title>真瞳之眼 · 无广告垂类搜索</title>
+<style>
+  :root {
+    --bg: #C8401F; --card: #B53619; --deep: #9E2C12; --border: #D9643F;
+    --text: #FBEFDC; --muted: #F3CFA8; --gold: #F5C77E; --radius: 18px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; background: var(--bg); color: var(--text); min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  .shell { max-width: 720px; margin: 0 auto; padding: 18px 16px 64px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark {
+    width: 36px; height: 36px; border-radius: 12px; background: var(--text); color: var(--bg);
+    display: grid; place-items: center; font-weight: 800; font-size: 18px;
+    box-shadow: 0 4px 14px rgba(122, 31, 13, 0.28);
+  }
+  .brand-title { font-size: 17px; font-weight: 700; letter-spacing: 0.4px; }
+  .brand-sub { font-size: 11px; color: var(--muted); }
+  .nav-actions { display: flex; gap: 8px; }
+  .ghost {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.08); color: var(--text);
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; text-decoration: none; cursor: pointer;
+  }
+  .hero { text-align: center; padding: 18px 0 20px; transition: padding .2s; }
+  .hero.compact { padding: 4px 0 12px; }
+  .hero h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: 0.5px; }
+  .hero.compact h1 { display: none; }
+  .hero p { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+  .hero.compact p { display: none; }
+  .search-bar {
+    display: flex; align-items: center; gap: 8px; background: var(--text); border-radius: 999px;
+    padding: 6px 6px 6px 18px; box-shadow: 0 10px 28px rgba(122, 31, 13, 0.32);
+  }
+  .search-bar input {
+    flex: 1; border: none; outline: none; background: transparent; color: #4A1206;
+    font-size: 15px; min-width: 0;
+  }
+  .search-bar input::placeholder { color: #9C5B46; }
+  .go-btn {
+    border: none; border-radius: 999px; background: var(--bg); color: var(--text);
+    padding: 10px 20px; font-size: 14px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+  }
+  .go-btn:disabled { opacity: 0.6; }
+  .chips {
+    display: flex; gap: 8px; overflow-x: auto; padding: 14px 2px 6px; scrollbar-width: none;
+  }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex-shrink: 0; padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.08); color: var(--muted);
+    cursor: pointer; transition: all .15s;
+  }
+  .chip.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .hint { font-size: 12px; color: var(--muted); margin: 8px 4px 14px; display: flex; justify-content: space-between; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px; margin-bottom: 12px;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.12), 0 6px 20px rgba(122, 31, 13, 0.16);
+  }
+  .item-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .item-title { font-size: 16px; font-weight: 700; color: var(--text); text-decoration: none; line-height: 1.4; }
+  .item-title:hover { color: var(--gold); }
+  .plat {
+    flex-shrink: 0; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+    background: rgba(251, 239, 220, 0.16); border: 1px solid var(--border); color: var(--gold);
+  }
+  .item-snip { font-size: 13.5px; color: var(--text); opacity: 0.92; margin: 8px 0 10px; }
+  .item-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .item-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .read-btn {
+    border: 1px solid var(--text); background: var(--text); color: var(--bg);
+    padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+  }
+  .reader-body {
+    white-space: pre-wrap; word-break: break-word; font-size: 15px; line-height: 1.75;
+    color: var(--text); background: var(--deep); border-radius: 12px; padding: 16px;
+    border: 1px solid var(--border); max-height: 68vh; overflow-y: auto;
+  }
+  .hidden { display: none !important; }
+  .auth-mask {
+    position: fixed; inset: 0; background: rgba(181, 54, 25, 0.94); backdrop-filter: blur(8px);
+    display: grid; place-items: center; padding: 20px; z-index: 50;
+  }
+  .auth-card {
+    width: 100%; max-width: 380px; background: var(--bg); border: 1px solid var(--gold);
+    border-radius: 20px; padding: 24px; box-shadow: 0 18px 46px rgba(122,31,13,0.45);
+  }
+  .auth-card input {
+    width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--deep); color: var(--text); font-size: 15px; outline: none; margin: 12px 0;
+  }
+  .auth-card button {
+    width: 100%; padding: 12px; border-radius: 12px; border: none;
+    background: var(--text); color: var(--bg); font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+</style>
+</head>
+<body>
+
+<div id="authMask" class="auth-mask hidden">
+  <div class="auth-card">
+    <div class="brand"><div class="mark">瞳</div><div><div class="brand-title">真瞳之眼</div><div class="brand-sub">无广告国内外垂类搜索</div></div></div>
+    <input id="tokIn" type="password" placeholder="输入访问令牌开启使用..." />
+    <button id="tokBtn">立即进入</button>
+    <div id="tokErr" style="color:#FECACA;font-size:12px;margin-top:8px;"></div>
+  </div>
+</div>
+
+<div class="shell">
+  <div class="topbar">
+    <div class="brand">
+      <div class="mark">瞳</div>
+      <div><div class="brand-title">真瞳之眼</div><div class="brand-sub">无广告 · 国内外垂类穿透</div></div>
+    </div>
+    <div class="nav-actions">
+      <a class="ghost" href="/">开发者后台</a>
+      <button class="ghost" onclick="lockApp()">锁定</button>
+    </div>
+  </div>
+
+  <div id="heroBox" class="hero">
+    <h1>搜你想搜，直达原始信源</h1>
+    <p>输入关键词按垂类聚合搜索 · 粘贴任意链接一键纯净无广告阅读</p>
+    <div class="search-bar">
+      <input id="omniIn" type="text" placeholder="搜关键词，或粘贴 B站 / 公众号 / 知乎 / 任意链接..." />
+      <button id="goBtn" class="go-btn" onclick="runOmni()">直达</button>
+    </div>
+    <div class="chips" id="chipBar">
+      <div class="chip active" data-v="media_viral" onclick="pickV('media_viral')">自媒体爆款</div>
+      <div class="chip" data-v="geo_monitor" onclick="pickV('geo_monitor')">GEO 监测</div>
+      <div class="chip" data-v="ecommerce_select" onclick="pickV('ecommerce_select')">电商选品</div>
+      <div class="chip" data-v="ai_intel" onclick="pickV('ai_intel')">AI 情报</div>
+      <div class="chip" data-v="all" onclick="pickV('all')">全网聚合</div>
+    </div>
+  </div>
+
+  <div id="statusBar" class="hint hidden"><span id="statusTxt"></span><span id="statusRight"></span></div>
+
+  <div id="readerView" class="card hidden">
+    <div class="item-head" style="margin-bottom:12px;">
+      <div>
+        <div id="rTitle" style="font-size:18px;font-weight:700;"></div>
+        <a id="rLink" href="#" target="_blank" rel="noopener" style="font-size:12px;color:var(--muted);word-break:break-all;"></a>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="read-btn" id="rCopy" onclick="copyReader()">复制正文</button>
+        <button class="ghost" onclick="closeReader()">返回</button>
+      </div>
+    </div>
+    <div id="rBody" class="reader-body"></div>
+  </div>
+
+  <div id="listView"></div>
+</div>
+
+<script>
+const LS_KEY = "truesight_mcp_token";
+let activeVertical = "media_viral";
+let lastMd = "";
+const PLAT_LABEL = {
+  bilibili: "B站", xiaohongshu: "小红书", douyin: "抖音", wechat: "公众号",
+  zhihu: "知乎", youtube: "YouTube", reddit: "Reddit", github: "GitHub",
+  hackernews: "HN", arxiv: "arXiv", huggingface: "HF", amazon: "Amazon",
+  jd: "京东", taobao: "淘宝", "1688": "1688", wikipedia: "维基", web: "网页"
+};
+const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const getToken = () => localStorage.getItem(LS_KEY) || "";
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: Object.assign({ "Authorization": "Bearer " + getToken() }, body ? { "Content-Type": "application/json" } : {}),
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (r.status === 401) { showAuth("请输入有效访问令牌"); throw new Error("unauthorized"); }
+  return r.json();
+}
+function showAuth(msg = "") {
+  document.getElementById("tokErr").textContent = msg;
+  document.getElementById("authMask").classList.remove("hidden");
+  setTimeout(() => document.getElementById("tokIn").focus(), 40);
+}
+function lockApp() { localStorage.removeItem(LS_KEY); showAuth(""); }
+document.getElementById("tokBtn").onclick = async () => {
+  const v = document.getElementById("tokIn").value.trim();
+  if (!v) return;
+  localStorage.setItem(LS_KEY, v);
+  try { await api("/api/status"); document.getElementById("authMask").classList.add("hidden"); document.getElementById("tokIn").value = ""; } catch (e) {}
+};
+document.getElementById("tokIn").addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("tokBtn").click(); });
+
+function pickV(v) {
+  activeVertical = v;
+  document.querySelectorAll(".chip").forEach(el => el.classList.toggle("active", el.dataset.v === v));
+  if (document.getElementById("omniIn").value.trim() && !isUrlLike(document.getElementById("omniIn").value.trim())) {
+    runOmni();
+  }
+}
+function isUrlLike(s) {
+  return /^https?:\/\//i.test(s) || /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(s);
+}
+async function runOmni() {
+  const raw = document.getElementById("omniIn").value.trim();
+  if (!raw) return;
+  document.getElementById("heroBox").classList.add("compact");
+  if (isUrlLike(raw)) {
+    const url = /^https?:\/\//i.test(raw) ? raw : "https://" + raw;
+    await openReader(url);
+    return;
+  }
+  const btn = document.getElementById("goBtn");
+  btn.disabled = true; btn.textContent = "搜索中";
+  closeReader();
+  document.getElementById("statusBar").classList.remove("hidden");
+  document.getElementById("statusTxt").textContent = "正在穿透垂类信源...";
+  document.getElementById("statusRight").textContent = "";
+  try {
+    const d = await api("/api/vertical_search", { query: raw, vertical: activeVertical, limit: 14 });
+    if (!d.ok) {
+      document.getElementById("statusTxt").textContent = "暂未获取结果：" + (d.error || "");
+      return;
+    }
+    document.getElementById("statusTxt").textContent = `${d.vertical_name || "垂类"} · 找到 ${d.count} 条无广告信源`;
+    document.getElementById("statusRight").textContent = `${Math.round(d.latency_ms || 0)} ms`;
+    document.getElementById("listView").innerHTML = (d.results || []).map(r => {
+      let host = "";
+      try { host = new URL(r.url).hostname; } catch (e) {}
+      const pName = PLAT_LABEL[r.platform] || r.platform || "网页";
+      return `
+        <div class="card">
+          <div class="item-head">
+            <a class="item-title" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title || r.url)}</a>
+            <span class="plat">${esc(pName)}</span>
+          </div>
+          <p class="item-snip">${esc(r.snippet)}</p>
+          <div class="item-foot">
+            <span class="item-host">${esc(host)}</span>
+            <button class="read-btn" onclick="openReader('${esc(r.url).replace(/'/g, "\\'")}')">纯净阅读</button>
+          </div>
+        </div>`;
+    }).join("") || '<div class="card">未找到相关结果，试试换个关键词或切换垂类标签。</div>';
+  } finally { btn.disabled = false; btn.textContent = "直达"; }
+}
+async function openReader(url) {
+  const btn = document.getElementById("goBtn");
+  btn.disabled = true; btn.textContent = "提取中";
+  document.getElementById("statusBar").classList.remove("hidden");
+  document.getElementById("statusTxt").textContent = "正在剥离广告提取纯净正文...";
+  try {
+    const d = await api("/api/fetch", { url, route: "auto", tier: "auto", max_chars: 28000 });
+    if (!d.ok) {
+      document.getElementById("statusTxt").textContent = "该页面暂无法提取：" + (d.error || "");
+      return;
+    }
+    document.getElementById("statusTxt").textContent = "已提取纯净无广告正文";
+    document.getElementById("statusRight").textContent = `${Math.round(d.latency_ms || 0)} ms`;
+    document.getElementById("rTitle").textContent = d.title || d.final_url || url;
+    const rl = document.getElementById("rLink");
+    rl.href = d.final_url || url; rl.textContent = d.final_url || url;
+    lastMd = d.content || "";
+    document.getElementById("rBody").textContent = lastMd;
+    document.getElementById("readerView").classList.remove("hidden");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } finally { btn.disabled = false; btn.textContent = "直达"; }
+}
+function closeReader() { document.getElementById("readerView").classList.add("hidden"); }
+function copyReader() {
+  navigator.clipboard.writeText(lastMd).then(() => {
+    const b = document.getElementById("rCopy"); b.textContent = "已复制";
+    setTimeout(() => b.textContent = "复制正文", 1500);
+  });
+}
+document.getElementById("omniIn").addEventListener("keydown", e => { if (e.key === "Enter") runOmni(); });
+if (!getToken()) { showAuth(); }
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "truesight-mcp"
-version = "1.1.2"
+version = "1.2.0"
 description = "Commercial-grade isolated Search, 3-Tier Fetch Funnel & Render MCP Server"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -28,4 +28,4 @@ truesight-mcp = "truesight.mcp_server:main"
 include = ["truesight*"]
 
 [tool.setuptools.package-data]
-truesight = ["web/*.html"]
+truesight = ["web/*"]
