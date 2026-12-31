@@ -6,16 +6,18 @@
   "repo": "Zhenyuan-AI/TrueSight",
   "public_repo": true,
   "public_git_url": "https://github.com/Zhenyuan-AI/TrueSight.git",
-  "version": "1.2.3",
-  "tag": "v1.2.3",
+  "version": "1.2.4",
+  "tag": "v1.2.4",
   "license": "Apache-2.0",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "changelog": "Fix mirror compatibility defect (TK-2DD17D): store PWA manifest as truesight/web/manifest.json (universally allowed by text mirrors) with inline JSON fallback while keeping /manifest.webmanifest HTTP route intact.",
+  "changelog": "Fix install_upgrade defects (TK-918795): (1) deploy/update.sh enforces mandatory archive SHA-256 verification (--sha256, .sha256 sidecar, or _LATEST_RELEASE) before extraction; (2) deploy/install.sh resolves ROOT_DIR and probes /health with non-zero exit on failure; (3) scripts/build_release.py generates and packages .release_receipt.json; (4) add install/update behavioral regression tests.",
   "fixed_issues": [
-    "PWA-MANIFEST-JSON-MIRROR-COMPAT"
+    "UPDATE-SH-SHA256-VERIFICATION",
+    "INSTALL-SH-ROOTDIR-AND-HEALTH-PROBE",
+    "RELEASE-RECEIPT-GENERATION"
   ],
   "artifact": {
-    "filename": "truesight-v1.2.3.tar.gz",
+    "filename": "truesight-v1.2.4.tar.gz",
     "build_command": "python scripts/build_release.py"
   },
   "entrypoints": {

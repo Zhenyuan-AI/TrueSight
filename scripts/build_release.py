@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build a clean, reproducible TrueSight release tarball and SHA-256 checksum."""
+"""Build a clean, reproducible TrueSight release tarball, .release_receipt.json, and SHA-256."""
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import tarfile
@@ -9,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = ROOT / "release_manifest.json"
+RECEIPT_PATH = ROOT / ".release_receipt.json"
 DIST_DIR = ROOT / "dist"
 
 EXCLUDED_DIRS = {
@@ -40,8 +42,28 @@ def should_include(rel: Path) -> bool:
     return True
 
 
+def write_release_receipt(manifest: dict, manifest_sha256: str) -> Path:
+    receipt = {
+        "schema": "truesight.release_receipt.v1",
+        "project_id": str(manifest.get("project_id") or "truesight"),
+        "display_name": str(manifest.get("display_name") or "TrueSight"),
+        "repo": str(manifest.get("repo") or ""),
+        "version": str(manifest.get("version") or ""),
+        "tag": str(manifest.get("tag") or f"v{manifest.get('version', '')}"),
+        "manifest_sha256": manifest_sha256,
+        "entry_health_cmd": str(manifest.get("entry_health_cmd") or ""),
+        "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    RECEIPT_PATH.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return RECEIPT_PATH
+
+
 def build_release() -> tuple[Path, str, int]:
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    manifest_bytes = MANIFEST_PATH.read_bytes()
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    write_release_receipt(manifest, manifest_sha)
+
     version = str(manifest["version"]).strip()
     prefix = f"truesight-v{version}"
     archive_name = f"{prefix}.tar.gz"
