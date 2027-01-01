@@ -14,6 +14,8 @@ try:
 except Exception:
     cffi_requests = None
 
+_UNSET = object()
+
 
 def _build_pinned_url(raw_url: str, pinned_ip: str) -> tuple[str, str, int]:
     """Rewrite URL authority to pinned_ip while returning (pinned_url, orig_host, port)."""
@@ -32,12 +34,12 @@ def single_hop_get(
     pinned_ip: str,
     timeout: float,
     proxy_url: str = "",
-    cffi_mod: Any = None,
-    httpx_client_cls: Any = None,
+    cffi_mod: Any = _UNSET,
+    httpx_client_cls: Any = _UNSET,
 ) -> tuple[int, dict[str, str], str]:
     """Execute one non-redirecting HTTP GET pinned to the pre-validated IP (prevents DNS rebinding)."""
-    cffi = cffi_requests if cffi_mod is None else cffi_mod
-    client_cls = httpx.Client if httpx_client_cls is None else httpx_client_cls
+    cffi = cffi_requests if cffi_mod is _UNSET else cffi_mod
+    client_cls = httpx.Client if httpx_client_cls is _UNSET else httpx_client_cls
     proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
 
     if cffi is not None:
@@ -87,8 +89,8 @@ def safe_http_get_chain(
     timeout: float,
     proxy_url: str = "",
     resolve_fn: Any = None,
-    cffi_mod: Any = None,
-    httpx_client_cls: Any = None,
+    cffi_mod: Any = _UNSET,
+    httpx_client_cls: Any = _UNSET,
 ) -> tuple[int, str, str, str, str]:
     """Follow redirects hop-by-hop with DNS-pinned IP validation on every single hop."""
     resolver = resolve_safe_public_url if resolve_fn is None else resolve_fn
@@ -121,8 +123,8 @@ def preflight_redirect_chain_fail_closed(
     timeout: float,
     proxy_url: str = "",
     resolve_fn: Any = None,
-    cffi_mod: Any = None,
-    httpx_client_cls: Any = None,
+    cffi_mod: Any = _UNSET,
+    httpx_client_cls: Any = _UNSET,
 ) -> tuple[bool, str, str, str]:
     """Resolve and SSRF-validate every redirect hop before L2/L3 browser dispatch (strictly fail-closed).
 

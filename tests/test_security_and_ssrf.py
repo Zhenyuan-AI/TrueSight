@@ -249,6 +249,36 @@ class TestSecurityAndHygiene(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("fail-closed", err)
 
+    def test_explicit_cffi_none_does_not_fallback_to_module_cffi(self) -> None:
+        """TK-5A90C1: passing cffi_mod=None must explicitly disable cffi even when module cffi_requests is installed."""
+        from truesight.safe_http import single_hop_get
+
+        class _ExplodingCffi:
+            @staticmethod
+            def get(*a, **kw):
+                raise AssertionError("module cffi_requests must not be called when cffi_mod=None")
+
+        class _OkHttpx:
+            def __init__(self, *a, **kw) -> None:
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def get(self, url: str, **kw):
+                return types.SimpleNamespace(status_code=200, headers={"content-type": "text/plain"}, text="httpx-ok")
+
+        with patch("truesight.safe_http.cffi_requests", _ExplodingCffi):
+            st, _, txt = single_hop_get(
+                "https://example.com/",
+                pinned_ip="93.184.216.34",
+                timeout=5.0,
+                cffi_mod=None,
+                httpx_client_cls=_OkHttpx,
+            )
+        self.assertEqual(st, 200)
+        self.assertEqual(txt, "httpx-ok")
+
     def test_commercial_hygiene_zero_hardcoded_secrets_or_private_domains(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         forbidden = ("mylifeos.cv", "3.19.232.206", "3.134.0.221", "tms_")
