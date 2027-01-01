@@ -18,22 +18,23 @@ TRACKING_PARAMS = frozenset(
 
 SENSITIVE_PARAM_EXACT = frozenset(
     {
-        "auth", "key", "pwd", "sig", "sid", "jwt", "bearer", "code",
-        "cookie", "session", "session_id", "credential", "credentials",
+        "auth", "authorization", "key", "pass", "pwd", "otp", "totp", "mfa", "pin",
+        "sig", "sid", "jwt", "bearer", "code", "cookie", "session", "sessionid",
+        "credential", "credentials", "apikey", "xapikey",
     }
 )
 SENSITIVE_PARAM_SUBSTRINGS = (
-    "token", "secret", "signature", "password", "passwd", "apikey", "api_key",
+    "token", "secret", "signature", "password", "passwd", "apikey", "authorization", "credential",
 )
 
 
 def has_sensitive_url_parts(raw_url: str) -> bool:
-    """Detect userinfo credentials or auth/signature query params that must never enter shared cache."""
+    """Detect userinfo credentials or auth/signature/OTP/API-key query params (normalizing - and _)."""
     u = urllib.parse.urlsplit(str(raw_url or "").strip())
     if u.username or u.password:
         return True
     for k, _ in urllib.parse.parse_qsl(u.query, keep_blank_values=True):
-        kl = k.strip().lower()
+        kl = k.strip().lower().replace("-", "").replace("_", "")
         if kl in SENSITIVE_PARAM_EXACT or any(sub in kl for sub in SENSITIVE_PARAM_SUBSTRINGS):
             return True
     return False

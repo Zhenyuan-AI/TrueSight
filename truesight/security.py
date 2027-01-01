@@ -28,25 +28,29 @@ class CallerIdentity:
         return self.tenant_type == "internal"
 
 
-def is_safe_public_url(raw_url: str) -> tuple[bool, str]:
-    """Validate URL scheme, hostname, and resolved IPs against SSRF and cloud metadata ranges."""
+def resolve_safe_public_url(raw_url: str) -> tuple[bool, str, str]:
+    """Validate URL scheme, hostname, and ALL resolved IPs against SSRF.
+
+    Returns (ok, reason, pinned_ip) so callers can pin the validated IP and prevent DNS rebinding TOCTOU.
+    """
     u = urllib.parse.urlparse(str(raw_url or "").strip())
     if u.scheme not in ("http", "https") or not u.hostname:
-        return False, "only http/https URLs with a valid hostname are allowed"
+        return False, "only http/https URLs with a valid hostname are allowed", ""
     host = u.hostname.strip().lower()
     if (
         host in ("localhost", "localhost.localdomain", "metadata.google.internal")
         or host.endswith((".local", ".internal", ".localhost"))
     ):
-        return False, "local/internal hostnames are blocked"
+        return False, "local/internal hostnames are blocked", ""
     try:
         infos = socket.getaddrinfo(
             host, u.port or (443 if u.scheme == "https" else 80), proto=socket.IPPROTO_TCP
         )
     except Exception as exc:
-        return False, f"DNS resolution failed: {exc}"
+        return False, f"DNS resolution failed: {exc}", ""
     if not infos:
-        return False, "DNS returned no addresses"
+        return False, "DNS returned no addresses", ""
+    pinned_ip = ""
     for info in infos:
         ip_str = info[4][0]
         ip_obj = ipaddress.ip_address(ip_str)
@@ -59,8 +63,16 @@ def is_safe_public_url(raw_url: str) -> tuple[bool, str]:
             or ip_obj.is_unspecified
             or (isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in CGNAT_NET)
         ):
-            return False, f"SSRF guard blocked non-public IP: {ip_str}"
-    return True, "ok"
+            return False, f"SSRF guard blocked non-public IP: {ip_str}", ""
+        if not pinned_ip:
+            pinned_ip = ip_str
+    return True, "ok", pinned_ip
+
+
+def is_safe_public_url(raw_url: str) -> tuple[bool, str]:
+    """Validate URL scheme, hostname, and resolved IPs against SSRF and cloud metadata ranges."""
+    ok, reason, _ = resolve_safe_public_url(raw_url)
+    return ok, reason
 
 
 def _load_master_token(cfg: TrueSightConfig) -> str:

@@ -195,6 +195,60 @@ class TestSecurityAndHygiene(unittest.TestCase):
                 self.assertIn("SSRF route guard", res["error"])
                 self.assertEqual(aborted_urls, ["http://169.254.169.254/latest/meta-data/"])
 
+    def test_dns_ip_pinning_and_preflight_fail_closed(self) -> None:
+        """TK-A692FC: direct fetches must pin validated IP (no DNS rebinding TOCTOU) and preflight errors must fail-closed."""
+        from truesight.safe_http import preflight_redirect_chain_fail_closed, single_hop_get
+
+        captured: dict = {}
+
+        class _CaptureHttpx:
+            def __init__(self, *a, **kw) -> None:
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def get(self, url: str, **kw):
+                captured["url"] = url
+                captured["headers"] = kw.get("headers")
+                captured["extensions"] = kw.get("extensions")
+                return types.SimpleNamespace(status_code=200, headers={"content-type": "text/html"}, text="ok")
+
+        with patch("truesight.safe_http.cffi_requests", None):
+            st, _, _ = single_hop_get(
+                "https://rebind.example.com/path",
+                pinned_ip="93.184.216.34",
+                timeout=5.0,
+                proxy_url="",
+                httpx_client_cls=_CaptureHttpx,
+            )
+        self.assertEqual(st, 200)
+        self.assertEqual(captured["url"], "https://93.184.216.34/path")
+        self.assertEqual(captured["headers"]["Host"], "rebind.example.com")
+        self.assertEqual(captured["extensions"]["sni_hostname"], "rebind.example.com")
+
+        # Preflight network exception MUST fail-closed (never return ok=True)
+        class _FailHttpx:
+            def __init__(self, *a, **kw) -> None:
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def get(self, url: str, **kw):
+                raise RuntimeError("TLS handshake timeout")
+
+        with patch("truesight.safe_http.cffi_requests", None):
+            ok, _, _, err = preflight_redirect_chain_fail_closed(
+                "https://flaky.example.com/",
+                max_redirects=3,
+                timeout=5.0,
+                resolve_fn=lambda u: (True, "ok", "93.184.216.34"),
+                httpx_client_cls=_FailHttpx,
+            )
+        self.assertFalse(ok)
+        self.assertIn("fail-closed", err)
+
     def test_commercial_hygiene_zero_hardcoded_secrets_or_private_domains(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent
         forbidden = ("mylifeos.cv", "3.19.232.206", "3.134.0.221", "tms_")

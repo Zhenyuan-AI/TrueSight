@@ -140,9 +140,14 @@ class TestRoutingAndStorage(unittest.TestCase):
             for bad_url in (
                 "https://example.com/file?token=secret123",
                 "https://example.com/file?X-Amz-Signature=deadbeef",
+                "https://example.com/api?x-api-key=abc123",
+                "https://example.com/api?api-key=abc123",
+                "https://example.com/api?authorization=BearerXYZ",
+                "https://example.com/verify?otp=654321",
+                "https://example.com/login?pass=hunter2",
                 "https://user:pass@example.com/private",
             ):
-                self.assertTrue(has_sensitive_url_parts(bad_url))
+                self.assertTrue(has_sensitive_url_parts(bad_url), f"Expected sensitive: {bad_url}")
                 st.put_cached(bad_url, bad_url, "T", "Body", "L1", POOL_DATACENTER, "trafilatura", is_private=False)
                 self.assertIsNone(st.get_cached(bad_url, tenant_type="commercial"))
                 self.assertIsNone(st.get_cached(bad_url, tenant_type="internal"))

@@ -3,9 +3,9 @@
   "project_id": "truesight",
   "display_name": "TrueSight · 真瞳之眼",
   "repo": "Zhenyuan-AI/TrueSight",
-  "version": "1.2.4",
-  "tag": "v1.2.4",
-  "manifest_sha256": "2ae83cd5f552538cf68e03e78b03e2d42373ed8b677114fb1f0d8508d1cf1325",
+  "version": "1.2.5",
+  "tag": "v1.2.5",
+  "manifest_sha256": "d57faa9fdecd9d01f5db78ebd2591317ad64fd09bac4996eb5aa5960f67a5051",
   "entry_health_cmd": "python -m unittest discover -s tests -v",
-  "built_at": "2026-12-31T18:15:47Z"
+  "built_at": "2027-01-01T08:36:55Z"
 }

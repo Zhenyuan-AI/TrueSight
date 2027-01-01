@@ -12,13 +12,13 @@ import httpx
 from truesight.config import TrueSightConfig
 from truesight.content_extract import extract_clean_content, needs_js_upgrade, trafilatura
 from truesight.routing import ExitPoolRouter
-from truesight.security import CallerIdentity, is_safe_public_url
+from truesight.safe_http import (
+    cffi_requests,
+    preflight_redirect_chain_fail_closed,
+    safe_http_get_chain,
+)
+from truesight.security import CallerIdentity, is_safe_public_url, resolve_safe_public_url
 from truesight.storage import TrueSightStorage
-
-try:
-    from curl_cffi import requests as cffi_requests
-except Exception:
-    cffi_requests = None
 
 
 class FetchFunnel:
@@ -61,94 +61,52 @@ class FetchFunnel:
             },
         }
 
+    def _resolve_url(self, url: str) -> tuple[bool, str, str]:
+        ok, reason = is_safe_public_url(url)
+        if not ok:
+            return False, reason, ""
+        r_ok, _, pinned_ip = resolve_safe_public_url(url)
+        return True, "ok", (pinned_ip if r_ok else "")
+
     def _safe_http_get(self, raw_url: str, proxy_url: str = "") -> tuple[int, str, str, str, str]:
-        current = raw_url
-        proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-        for _ in range(self.cfg.max_redirects + 1):
-            ok, reason = is_safe_public_url(current)
-            if not ok:
-                return 0, current, "", "", reason
-            try:
-                if cffi_requests is not None:
-                    resp = cffi_requests.get(
-                        current,
-                        impersonate="chrome",
-                        timeout=self.cfg.request_timeout_sec,
-                        allow_redirects=False,
-                        proxies=proxies,
-                    )
-                    status = int(resp.status_code)
-                    headers = {k.lower(): v for k, v in resp.headers.items()}
-                    text = resp.text
-                else:
-                    with httpx.Client(
-                        timeout=self.cfg.request_timeout_sec,
-                        follow_redirects=False,
-                        proxy=proxy_url or None,
-                    ) as client:
-                        resp = client.get(current, headers={"User-Agent": "Mozilla/5.0"})
-                        status = int(resp.status_code)
-                        headers = {k.lower(): v for k, v in resp.headers.items()}
-                        text = resp.text
-            except Exception as exc:
-                return 0, current, "", "", f"request failed: {exc}"
-            if status in (301, 302, 303, 307, 308) and headers.get("location"):
-                current = urllib.parse.urljoin(current, headers["location"].strip())
-                continue
-            return status, current, headers.get("content-type", ""), text, ""
-        return 0, current, "", "", f"too many redirects (>{self.cfg.max_redirects})"
+        return safe_http_get_chain(
+            raw_url,
+            max_redirects=self.cfg.max_redirects,
+            timeout=self.cfg.request_timeout_sec,
+            proxy_url=proxy_url,
+            resolve_fn=self._resolve_url,
+            cffi_mod=cffi_requests,
+            httpx_client_cls=httpx.Client,
+        )
 
     def _preflight_redirect_chain(self, raw_url: str, proxy_url: str = "") -> tuple[bool, str, str]:
-        """Resolve and SSRF-validate every HTTP redirect hop BEFORE invoking L2/L3 browsers.
-
-        Returns (ok, resolved_safe_url, error_reason).
-        """
-        current = raw_url
-        proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-        for _ in range(self.cfg.max_redirects + 1):
-            ok, reason = is_safe_public_url(current)
-            if not ok:
-                return False, current, f"redirect blocked: {reason}"
-            try:
-                if cffi_requests is not None:
-                    resp = cffi_requests.get(
-                        current,
-                        impersonate="chrome",
-                        timeout=min(self.cfg.request_timeout_sec, 10.0),
-                        allow_redirects=False,
-                        proxies=proxies,
-                    )
-                    status = int(resp.status_code)
-                    headers = {k.lower(): v for k, v in resp.headers.items()}
-                else:
-                    with httpx.Client(
-                        timeout=min(self.cfg.request_timeout_sec, 10.0),
-                        follow_redirects=False,
-                        proxy=proxy_url or None,
-                    ) as client:
-                        resp = client.get(current, headers={"User-Agent": "Mozilla/5.0"})
-                        status = int(resp.status_code)
-                        headers = {k.lower(): v for k, v in resp.headers.items()}
-            except Exception:
-                # Non-redirect network/TLS quirks are left to L2/L3 (which still enforce post/route guards)
-                return True, current, ""
-            if status in (301, 302, 303, 307, 308) and headers.get("location"):
-                nxt = urllib.parse.urljoin(current, headers["location"].strip())
-                nxt_ok, nxt_reason = is_safe_public_url(nxt)
-                if not nxt_ok:
-                    return False, nxt, f"redirect blocked before browser request: {nxt_reason}"
-                current = nxt
-                continue
-            return True, current, ""
-        return False, current, f"too many redirects (>{self.cfg.max_redirects})"
+        """Resolve and SSRF-validate every redirect hop before L2/L3 (strictly fail-closed)."""
+        ok, safe_url, _, err = preflight_redirect_chain_fail_closed(
+            raw_url,
+            max_redirects=self.cfg.max_redirects,
+            timeout=self.cfg.request_timeout_sec,
+            proxy_url=proxy_url,
+            resolve_fn=self._resolve_url,
+            cffi_mod=cffi_requests,
+            httpx_client_cls=httpx.Client,
+        )
+        return ok, safe_url, err
 
     def _render_tier2(
         self, raw_url: str, proxy_url: str = "", screenshot: bool = False
     ) -> dict[str, Any]:
-        """Tier-2 lightweight browser adapter (Obscura HTTP/CDP bridge) with pre- & post-hop SSRF guards."""
+        """Tier-2 lightweight browser adapter (Obscura HTTP/CDP bridge) with fail-closed preflight & IP pin."""
         if not self.cfg.tier2_cdp_url:
             return {"ok": False, "error": "tier2 lightweight browser endpoint not configured"}
-        pre_ok, safe_url, pre_err = self._preflight_redirect_chain(raw_url, proxy_url=proxy_url)
+        pre_ok, safe_url, pinned_ip, pre_err = preflight_redirect_chain_fail_closed(
+            raw_url,
+            max_redirects=self.cfg.max_redirects,
+            timeout=self.cfg.request_timeout_sec,
+            proxy_url=proxy_url,
+            resolve_fn=self._resolve_url,
+            cffi_mod=cffi_requests,
+            httpx_client_cls=httpx.Client,
+        )
         if not pre_ok:
             return {"ok": False, "error": pre_err, "layer_used": "L2"}
         endpoint = self.cfg.tier2_cdp_url.rstrip("/")
@@ -158,6 +116,7 @@ class FetchFunnel:
                     f"{endpoint}/render",
                     json={
                         "url": safe_url,
+                        "pinned_ip": pinned_ip,
                         "screenshot": bool(screenshot),
                         "follow_redirects": False,
                         "block_private_ips": True,
